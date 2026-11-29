@@ -18,7 +18,7 @@ from yt_music_dl.models import (
     ProgressSnapshot,
     TrackResult,
 )
-from yt_music_dl.validation import normalize_youtube_url
+from yt_music_dl.validation import clean_track_title, normalize_youtube_url
 
 
 class CancelledDownloadError(Exception):
@@ -226,7 +226,7 @@ def build_ytdlp_options(
             / "%(playlist_index&{:02d} - |)s%(title)s.%(ext)s"
         )
     else:
-        outtmpl = str(staging_dir / "%(title)s.%(ext)s")
+        outtmpl = str(staging_dir / "Sencillos" / "%(title)s.%(ext)s")
 
     if request.audio_format == "m4a" and request.quality == "best":
         preferred_quality = "0"
@@ -325,7 +325,8 @@ class YtDlpAdapter:
 
             status = data.get("status")
             info = data.get("info_dict") or {}
-            title = info.get("title") or data.get("filename") or "Track"
+            raw_title = info.get("title") or data.get("filename") or "Track"
+            title = clean_track_title(str(raw_title)) or str(raw_title)
             thumb = info.get("thumbnail")
             pl_index = info.get("playlist_index")
             pl_count = info.get("n_entries") or info.get("playlist_count")
@@ -468,7 +469,8 @@ class YtDlpAdapter:
                     continue
 
                 vid = str(entry.get("id") or meta.get("id") or f"track-{orig_index}")
-                title = str(entry.get("title") or meta.get("title") or vid)
+                raw_title = str(entry.get("title") or meta.get("title") or vid)
+                title = clean_track_title(raw_title) or raw_title
                 track_url = entry.get("webpage_url") or entry.get("url") or meta.get("url")
                 if vid in seen_archive_before:
                     skipped_archive.append(vid)
@@ -492,7 +494,8 @@ class YtDlpAdapter:
                     )
         elif isinstance(info, dict):
             vid = str(info.get("id") or "track")
-            title = str(info.get("title") or vid)
+            raw_title = str(info.get("title") or vid)
+            title = clean_track_title(raw_title) or raw_title
             if vid in seen_archive_before:
                 skipped_archive.append(vid)
                 tracks.append(TrackResult(track_id=vid, title=title, status="skipped"))
@@ -545,7 +548,7 @@ class YtDlpAdapter:
 
         if is_playlist:
             track_count = int(info.get("playlist_count") or len(entries))
-            title = str(info.get("title") or "Playlist de YouTube")
+            title = clean_track_title(str(info.get("title") or "Playlist de YouTube")) or "Playlist de YouTube"
             author = str(
                 info.get("uploader")
                 or info.get("channel")
@@ -554,7 +557,7 @@ class YtDlpAdapter:
             )
         else:
             track_count = 1
-            title = str(info.get("title") or "Pista de YouTube")
+            title = clean_track_title(str(info.get("title") or "Pista de YouTube")) or "Pista de YouTube"
             author = str(
                 info.get("uploader")
                 or info.get("channel")
@@ -594,7 +597,7 @@ class YtDlpAdapter:
                     {
                         "index": idx,
                         "id": entry_id,
-                        "title": str(entry.get("title") or f"Pista {idx}"),
+                        "title": clean_track_title(str(entry.get("title") or f"Pista {idx}")) or f"Pista {idx}",
                         "url": entry_url,
                         "duration": entry.get("duration"),
                         "thumbnail": entry_thumb,
