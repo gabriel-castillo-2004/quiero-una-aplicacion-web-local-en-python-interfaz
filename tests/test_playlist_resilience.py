@@ -9,9 +9,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
+import io
 import sys
 import threading
 import time
+import zipfile
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
@@ -465,5 +467,166 @@ def test_job_manager_staggers_additional_workers_by_1_5s(tmp_path: Path) -> None
         manager._worker_loop(1)
         manager._worker_loop(2)
         assert recorded_timeouts == [1.5, 3.0]
+    finally:
+        manager.shutdown(timeout=2.0)
+
+
+def test_playlist_job_generates_m3u_with_relative_paths_and_zip_includes_it(
+    tmp_path: Path,
+) -> None:
+    dest_dir = tmp_path / "music"
+    dest_dir.mkdir()
+
+    class _PlaylistSubfolderDownloader:
+        def download(
+            self,
+            request: DownloadRequest,
+            staging_dir: Path,
+            archive_path: Path,
+            on_progress: Any,
+            is_cancelled: Any,
+        ) -> DownloadManifest:
+            playlist_dir = staging_dir / "Roadtrip_Mix"
+            playlist_dir.mkdir(parents=True, exist_ok=True)
+            (playlist_dir / "01 - Artist - First.mp3").write_bytes(b"ID3" + b"\x01" * 64)
+            (playlist_dir / "02 - Artist - Second.mp3").write_bytes(b"ID3" + b"\x02" * 64)
+            return DownloadManifest(
+                downloaded=("First", "Second"),
+                tracks=(
+                    TrackResult(track_id="vid1", title="First", status="downloaded"),
+                    TrackResult(track_id="vid2", title="Second", status="downloaded"),
+                ),
+            )
+
+    fs = LocalFileSystemAdapter()
+    event_bus = InMemoryEventBus()
+    manager = JobManager(
+        downloader=_PlaylistSubfolderDownloader(),
+        fs=fs,
+        event_bus=event_bus,
+        staging_root=tmp_path / "staging",
+        max_workers=1,
+    )
+    app = create_app(
+        job_manager=manager,
+        event_bus=event_bus,
+        fs=fs,
+        preflight=_FakePreflight(),
+        csrf_token="test-csrf-token",
+    )
+    app.config["TESTING"] = True
+    client = app.test_client()
+    headers = {"X-CSRF-Token": "test-csrf-token"}
+
+    try:
+        resp = client.post(
+            "/api/jobs",
+            json={
+                "url": "https://music.youtube.com/playlist?list=PLroadtrip",
+                "dest_dir": str(dest_dir),
+                "format": "mp3",
+                "quality": "192",
+            },
+            headers=headers,
+        )
+        assert resp.status_code == 201
+        job_id = resp.get_json()["job_id"]
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if manager.get_job(job_id).status == "completed":
+                break
+            time.sleep(0.02)
+        assert manager.get_job(job_id).status == "completed"
+
+        m3u_path = dest_dir / "Roadtrip_Mix" / "Roadtrip_Mix.m3u"
+        assert m3u_path.is_file()
+        assert m3u_path.read_text(encoding="utf-8") == (
+            "#EXTM3U\n01 - Artist - First.mp3\n02 - Artist - Second.mp3\n"
+        )
+
+        zip_resp = client.get(f"/api/jobs/{job_id}/zip?include_m3u=1")
+        assert zip_resp.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(zip_resp.data), mode="r") as zf:
+            names = {name.replace("\\", "/") for name in zf.namelist()}
+            assert "Roadtrip_Mix/01 - Artist - First.mp3" in names
+            assert "Roadtrip_Mix/02 - Artist - Second.mp3" in names
+            assert "Roadtrip_Mix/Roadtrip_Mix.m3u" in names
+            assert zf.read("Roadtrip_Mix/Roadtrip_Mix.m3u").decode("utf-8").splitlines() == [
+                "#EXTM3U",
+                "01 - Artist - First.mp3",
+                "02 - Artist - Second.mp3",
+            ]
+
+        zip_without_m3u = client.get(f"/api/jobs/{job_id}/zip")
+        assert zip_without_m3u.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(zip_without_m3u.data), mode="r") as zf:
+            names = {name.replace("\\", "/") for name in zf.namelist()}
+            assert "Roadtrip_Mix/Roadtrip_Mix.m3u" not in names
+    finally:
+        manager.shutdown(timeout=2.0)
+
+
+def test_single_track_job_does_not_generate_m3u(tmp_path: Path) -> None:
+    dest_dir = tmp_path / "music"
+    dest_dir.mkdir()
+
+    class _SingleTrackDownloader:
+        def download(
+            self,
+            request: DownloadRequest,
+            staging_dir: Path,
+            archive_path: Path,
+            on_progress: Any,
+            is_cancelled: Any,
+        ) -> DownloadManifest:
+            (staging_dir / "Single Song.mp3").write_bytes(b"ID3" + b"\x01" * 64)
+            return DownloadManifest(
+                downloaded=("Single Song",),
+                tracks=(
+                    TrackResult(track_id="vid1", title="Single Song", status="downloaded"),
+                ),
+            )
+
+    fs = LocalFileSystemAdapter()
+    event_bus = InMemoryEventBus()
+    manager = JobManager(
+        downloader=_SingleTrackDownloader(),
+        fs=fs,
+        event_bus=event_bus,
+        staging_root=tmp_path / "staging",
+        max_workers=1,
+    )
+    app = create_app(
+        job_manager=manager,
+        event_bus=event_bus,
+        fs=fs,
+        preflight=_FakePreflight(),
+        csrf_token="test-csrf-token",
+    )
+    app.config["TESTING"] = True
+    client = app.test_client()
+
+    try:
+        resp = client.post(
+            "/api/jobs",
+            json={
+                "url": "https://www.youtube.com/watch?v=vid1abcdefg",
+                "dest_dir": str(dest_dir),
+                "format": "mp3",
+                "quality": "192",
+            },
+            headers={"X-CSRF-Token": "test-csrf-token"},
+        )
+        assert resp.status_code == 201
+        job_id = resp.get_json()["job_id"]
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if manager.get_job(job_id).status == "completed":
+                break
+            time.sleep(0.02)
+        assert manager.get_job(job_id).status == "completed"
+        assert list(dest_dir.rglob("*.m3u")) == []
     finally:
         manager.shutdown(timeout=2.0)
