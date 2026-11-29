@@ -1389,8 +1389,8 @@ function applySnapshot(data) {
     trackLatencyBadge.textContent = latLabel;
     trackLatencyBadge.className = `badge badge-latency is-${latState.toLowerCase()}`;
   }
-  const pct = Math.round(Number(data.progress || 0));
-  progressBar.value = pct;
+  const pct = Math.max(0, Math.min(100, Math.round(Number(data.progress || 0))));
+  animateProgressBar(pct);
   if (progressPercent) progressPercent.textContent = `${pct}%`;
   progressMsg.textContent = data.message || '';
   if (data.current_track) {
@@ -1464,6 +1464,51 @@ function applySnapshot(data) {
   }
 }
 
+let progressAnimFrame = null;
+let progressTargetValue = 0;
+
+function animateProgressBar(targetPct) {
+  if (!progressBar) return;
+  progressTargetValue = targetPct;
+  if (targetPct === 0 || targetPct === 100) {
+    if (progressAnimFrame !== null) {
+      cancelAnimationFrame(progressAnimFrame);
+      progressAnimFrame = null;
+    }
+    progressBar.value = targetPct;
+    return;
+  }
+  if (progressAnimFrame !== null) return;
+  const step = () => {
+    const current = Number(progressBar.value || 0);
+    const diff = progressTargetValue - current;
+    if (Math.abs(diff) < 0.35) {
+      progressBar.value = progressTargetValue;
+      progressAnimFrame = null;
+      return;
+    }
+    progressBar.value = current + diff * 0.3;
+    progressAnimFrame = requestAnimationFrame(step);
+  };
+  progressAnimFrame = requestAnimationFrame(step);
+}
+
+let pendingSseSnapshot = null;
+let sseRafId = null;
+
+function scheduleSseSnapshot(snapshot) {
+  pendingSseSnapshot = snapshot;
+  if (sseRafId !== null) return;
+  sseRafId = requestAnimationFrame(() => {
+    sseRafId = null;
+    if (pendingSseSnapshot) {
+      const next = pendingSseSnapshot;
+      pendingSseSnapshot = null;
+      applySnapshot(next);
+    }
+  });
+}
+
 function startMonitoring(jobId) {
   stopStreams();
   currentJobId = jobId;
@@ -1479,7 +1524,20 @@ function startMonitoring(jobId) {
   eventSource = new EventSource(`/api/jobs/${jobId}/events`);
   const handleEvent = (ev) => {
     try {
-      applySnapshot(JSON.parse(ev.data));
+      const parsed = JSON.parse(ev.data);
+      const isTerminal = ['completed', 'failed', 'cancelled'].includes(
+        String(parsed.status || '').toLowerCase()
+      );
+      if (isTerminal || ev.type !== 'progress') {
+        if (sseRafId !== null) {
+          cancelAnimationFrame(sseRafId);
+          sseRafId = null;
+          pendingSseSnapshot = null;
+        }
+        applySnapshot(parsed);
+      } else {
+        scheduleSseSnapshot(parsed);
+      }
     } catch (_) {}
   };
   ['snapshot', 'status', 'progress', 'completed', 'failed', 'cancelled'].forEach((name) => {
