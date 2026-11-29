@@ -130,6 +130,7 @@ class DownloadRequest:
     selected_tracks: tuple[int, ...] | None = None
     skip_duplicates: bool = False
     concurrency: int = 1
+    normalize: bool = False
     track_metadata: tuple[dict[str, Any], ...] = ()
 
 

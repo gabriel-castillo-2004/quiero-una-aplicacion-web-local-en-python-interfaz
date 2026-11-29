@@ -73,6 +73,7 @@
       </button>
     </nav>
 
+    <div id="downloader-workspace" class="downloader-workspace">
     <section id="downloader-panel" class="card">
       <form id="download-form">
         <label class="field">
@@ -150,10 +151,16 @@
           </label>
         </div>
 
-        <label class="checkbox-field" for="skip-duplicates-checkbox">
-          <input id="skip-duplicates-checkbox" name="skip_duplicates" type="checkbox" checked />
-          <span>Omitir canciones ya descargadas en playlists</span>
-        </label>
+        <div class="checkbox-row">
+          <label class="checkbox-field" for="skip-duplicates-checkbox">
+            <input id="skip-duplicates-checkbox" name="skip_duplicates" type="checkbox" checked />
+            <span>Omitir canciones ya descargadas en playlists</span>
+          </label>
+          <label class="checkbox-field" for="normalize-audio-checkbox">
+            <input id="normalize-audio-checkbox" name="normalize" type="checkbox" />
+            <span>Normalizar volumen (ReplayGain)</span>
+          </label>
+        </div>
 
         <div class="actions">
           <button id="submit-btn" type="submit" class="primary">
@@ -195,6 +202,7 @@
       <div class="progress-track">
         <progress id="progress-bar" max="100" value="0"></progress>
       </div>
+      <ul id="queued-playlists-list" class="queued-playlists-list" aria-label="Playlists en cola"></ul>
       <ul id="live-track-queue" class="live-track-queue"></ul>
       <div class="summary-row">
         <div id="summary" class="summary"></div>
@@ -209,6 +217,7 @@
         </a>
       </div>
     </section>
+    </div>
 
     <section id="history-card" class="card">
       <div class="section-header">
@@ -225,6 +234,9 @@
         </select>
       </div>
       <ul id="history-list" class="history-list"></ul>
+      <div class="history-more-row">
+        <button id="show-more-history-btn" type="button" class="btn-secondary btn-xs" hidden>Mostrar más</button>
+      </div>
     </section>
 
     <section id="library-card" class="card" hidden>

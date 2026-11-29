@@ -282,6 +282,8 @@ def build_ytdlp_options(
         opts["extractor_args"] = extractor_args
     if request.is_playlist and request.selected_tracks:
         opts["playlist_items"] = ",".join(str(idx) for idx in request.selected_tracks)
+    if getattr(request, "normalize", False) and request.audio_format in {"mp3", "m4a"}:
+        opts["postprocessor_args"] = {"extractaudio": ["-af", "loudnorm"]}
     return opts
 
 
