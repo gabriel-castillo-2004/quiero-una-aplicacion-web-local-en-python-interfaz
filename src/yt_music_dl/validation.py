@@ -30,6 +30,28 @@ WINDOWS_RESERVED_NAMES: frozenset[str] = frozenset(
 )
 
 FORBIDDEN_FILENAME_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_NOISE_TAG_RE = re.compile(
+    r"\s*[\(\[]\s*(?:"
+    r"(?:official\s+)?(?:music\s+|lyric\s+)?video(?:\s+oficial)?"
+    r"|(?:official\s+)?audio(?:\s+oficial)?"
+    r"|video\s+oficial"
+    r"|audio\s+oficial"
+    r"|lyrics?"
+    r"|letra"
+    r"|hd|4k|hq|uhd"
+    r")\s*[\)\]]",
+    re.IGNORECASE,
+)
+
+
+def clean_track_title(title: str) -> str:
+    """Strip common YouTube noise tags like (Official Video), (Audio), [Lyrics], (Letra), [HD]."""
+    raw = (title or "").strip()
+    if not raw:
+        return ""
+    cleaned = _NOISE_TAG_RE.sub(" ", raw)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned or raw
 
 
 class ValidationError(ValueError):
@@ -105,7 +127,11 @@ def sanitize_filename(name: str, max_len: int = 120) -> str:
     if max_len < 1:
         raise ValueError("max_len must be at least 1.")
 
-    cleaned = FORBIDDEN_FILENAME_CHARS_RE.sub("_", name or "")
+    raw_name = name or ""
+    stripped_tags = _NOISE_TAG_RE.sub(" ", raw_name)
+    base_name = stripped_tags if stripped_tags.strip(" .") else raw_name
+
+    cleaned = FORBIDDEN_FILENAME_CHARS_RE.sub("_", base_name)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
     if not cleaned:
         cleaned = "untitled"

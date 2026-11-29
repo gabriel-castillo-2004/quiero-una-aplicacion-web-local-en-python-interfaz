@@ -119,6 +119,8 @@
           </details>
         </div>
 
+        <div id="multi-preview-list" class="multi-preview-list" hidden aria-live="polite"></div>
+
         <div class="row-grid-unified">
           <div class="field">
             <label class="field-label" for="dest-input">Carpeta de destino</label>
@@ -214,6 +216,7 @@
           <h2>Historial de descargas</h2>
           <span class="sub">Reproduce tus pistas de forma continua</span>
         </div>
+        <button id="clear-failed-history-btn" type="button" class="btn-secondary btn-xs">Limpiar fallidos/cancelados</button>
       </div>
       <div class="history-filters">
         <input id="history-search" type="search" placeholder="Buscar por título o artista..." aria-label="Buscar en historial" />
@@ -230,8 +233,12 @@
           <h2>Biblioteca</h2>
           <span id="library-dir-label" class="sub">Archivos de audio en la carpeta de descargas</span>
         </div>
-        <button id="library-refresh-btn" type="button" class="btn-secondary btn-xs">Actualizar</button>
+        <div class="section-header-actions">
+          <button id="library-sync-all-btn" type="button" class="btn-secondary btn-xs">🔄 Sincronizar todas las playlists</button>
+          <button id="library-refresh-btn" type="button" class="btn-secondary btn-xs">Actualizar</button>
+        </div>
       </div>
+      <div id="library-playlists-grid" class="library-playlists-grid"></div>
       <div class="library-filters">
         <input id="library-search" type="search" placeholder="Buscar por nombre o carpeta..." aria-label="Buscar en biblioteca" />
         <select id="library-format-filter" aria-label="Filtrar por formato">

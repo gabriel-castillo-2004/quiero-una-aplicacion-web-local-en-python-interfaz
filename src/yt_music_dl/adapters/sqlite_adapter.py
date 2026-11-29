@@ -68,6 +68,20 @@ class SqlitePersistenceAdapter:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS playlists (
+                    folder_name TEXT PRIMARY KEY,
+                    url TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    thumbnail_url TEXT,
+                    expected_count INTEGER NOT NULL DEFAULT 0,
+                    tracks_json TEXT,
+                    dest_dir TEXT NOT NULL DEFAULT '',
+                    updated_at REAL NOT NULL
+                )
+                """
+            )
             conn.commit()
 
     def save_job(self, job: JobState) -> None:
@@ -183,6 +197,108 @@ class SqlitePersistenceAdapter:
                     (fmt,),
                 ).fetchall()
         return {str(row["video_id"]) for row in rows}
+
+    def delete_jobs_by_status(self, statuses: Iterable[str]) -> int:
+        """Delete persisted jobs whose status is in statuses. Returns deleted count."""
+        clean_statuses = [str(s).strip() for s in statuses if str(s).strip()]
+        if not clean_statuses:
+            return 0
+        placeholders = ",".join("?" for _ in clean_statuses)
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                f"DELETE FROM jobs WHERE status IN ({placeholders})",
+                clean_statuses,
+            )
+            conn.commit()
+            return int(cur.rowcount or 0)
+
+    def save_playlist(
+        self,
+        *,
+        folder_name: str,
+        url: str,
+        title: str = "",
+        thumbnail_url: str | None = None,
+        expected_count: int = 0,
+        tracks: list[dict[str, Any]] | None = None,
+        dest_dir: str = "",
+    ) -> None:
+        """Insert or update a playlist's source URL and metadata."""
+        clean_folder = (folder_name or "").strip()
+        clean_url = (url or "").strip()
+        if not clean_folder or not clean_url:
+            return
+        now = time.time()
+        tracks_json = json.dumps(tracks) if tracks is not None else None
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO playlists (
+                    folder_name, url, title, thumbnail_url,
+                    expected_count, tracks_json, dest_dir, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(folder_name) DO UPDATE SET
+                    url = excluded.url,
+                    title = CASE WHEN excluded.title != '' THEN excluded.title ELSE playlists.title END,
+                    thumbnail_url = COALESCE(excluded.thumbnail_url, playlists.thumbnail_url),
+                    expected_count = CASE
+                        WHEN excluded.expected_count > 0 THEN excluded.expected_count
+                        ELSE playlists.expected_count
+                    END,
+                    tracks_json = COALESCE(excluded.tracks_json, playlists.tracks_json),
+                    dest_dir = CASE WHEN excluded.dest_dir != '' THEN excluded.dest_dir ELSE playlists.dest_dir END,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    clean_folder,
+                    clean_url,
+                    title or clean_folder,
+                    thumbnail_url,
+                    max(0, int(expected_count or 0)),
+                    tracks_json,
+                    dest_dir,
+                    now,
+                ),
+            )
+            conn.commit()
+
+    def list_playlists(self) -> list[dict[str, Any]]:
+        """Return all saved playlists ordered by most recently updated."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM playlists ORDER BY updated_at DESC"
+            ).fetchall()
+        return [self._row_to_playlist(row) for row in rows]
+
+    def get_playlist(self, folder_name: str) -> dict[str, Any] | None:
+        """Return a single saved playlist record by folder_name."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM playlists WHERE folder_name = ?",
+                (folder_name,),
+            ).fetchone()
+        return self._row_to_playlist(row) if row is not None else None
+
+    @staticmethod
+    def _row_to_playlist(row: sqlite3.Row) -> dict[str, Any]:
+        tracks: list[dict[str, Any]] = []
+        if row["tracks_json"]:
+            try:
+                parsed = json.loads(row["tracks_json"])
+                if isinstance(parsed, list):
+                    tracks = [dict(t) for t in parsed if isinstance(t, dict)]
+            except Exception:
+                tracks = []
+        return {
+            "folder_name": str(row["folder_name"]),
+            "url": str(row["url"]),
+            "title": str(row["title"] or row["folder_name"]),
+            "thumbnail_url": row["thumbnail_url"],
+            "expected_count": int(row["expected_count"] or 0),
+            "tracks": tracks,
+            "dest_dir": str(row["dest_dir"] or ""),
+            "updated_at": float(row["updated_at"]),
+        }
 
     def _row_to_job(self, row: sqlite3.Row) -> JobState:
         req_data: dict[str, Any] = json.loads(row["request_json"])

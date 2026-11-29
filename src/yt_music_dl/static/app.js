@@ -34,6 +34,7 @@ const previewTracksList = document.getElementById('preview-tracks-list');
 const selectAllTracksBtn = document.getElementById('select-all-tracks-btn');
 const selectNoneTracksBtn = document.getElementById('select-none-tracks-btn');
 const selectedTracksSummary = document.getElementById('selected-tracks-summary');
+const multiPreviewList = document.getElementById('multi-preview-list');
 
 const progressCard = document.getElementById('progress-card');
 const trackThumb = document.getElementById('track-thumb');
@@ -51,6 +52,7 @@ const downloadZipBtn = document.getElementById('download-zip-btn');
 const historySearch = document.getElementById('history-search');
 const historyPlaylistFilter = document.getElementById('history-playlist-filter');
 const historyList = document.getElementById('history-list');
+const clearFailedHistoryBtn = document.getElementById('clear-failed-history-btn');
 
 const tabDownloader = document.getElementById('tab-downloader');
 const tabLibrary = document.getElementById('tab-library');
@@ -60,6 +62,8 @@ const libraryCard = document.getElementById('library-card');
 const libraryCountBadge = document.getElementById('library-count-badge');
 const libraryDirLabel = document.getElementById('library-dir-label');
 const libraryRefreshBtn = document.getElementById('library-refresh-btn');
+const librarySyncAllBtn = document.getElementById('library-sync-all-btn');
+const libraryPlaylistsGrid = document.getElementById('library-playlists-grid');
 const librarySearch = document.getElementById('library-search');
 const libraryFormatFilter = document.getElementById('library-format-filter');
 const libraryList = document.getElementById('library-list');
@@ -127,6 +131,8 @@ let currentJobId = null;
 let lastFinishedJobId = null;
 let currentJobMeta = null;
 let currentPreview = null;
+const multiPreviewMap = new Map();
+let libraryPlaylists = [];
 let ffmpegAvailable = true;
 let ytdlpAvailable = true;
 let downloadDirWritable = true;
@@ -360,18 +366,25 @@ function formatDuration(seconds) {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+function isValidDirPathString(dir) {
+  if (typeof dir !== 'string') return false;
+  const trimmed = dir.trim();
+  if (!trimmed) return false;
+  return /^([A-Za-z]:[\\/]|\\\\|\/|~[\\/])/.test(trimmed);
+}
+
 function loadRecentDirs() {
   try {
     const raw = localStorage.getItem(RECENT_DIRS_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.filter(isValidDirPathString) : [];
   } catch (_) {
     return [];
   }
 }
 
 function saveRecentDir(dir) {
-  if (!dir) return;
+  if (!isValidDirPathString(dir)) return;
   const list = loadRecentDirs().filter((d) => d !== dir);
   list.unshift(dir);
   try {
@@ -397,11 +410,40 @@ function renderRecentDirChips() {
   }
 }
 
+const NOISE_TAG_RE = /\s*[\(\[]\s*(?:(?:official\s+)?(?:music\s+|lyric\s+)?video(?:\s+oficial)?|(?:official\s+)?audio(?:\s+oficial)?|video\s+oficial|audio\s+oficial|lyrics?|letra|hd|4k|hq|uhd)\s*[\)\]]/gi;
+const PLACEHOLDER_TITLE_RE = /^(?:undefined|null|none|entry-\d+|track-\d+)$/i;
+
+function cleanTrackTitle(title) {
+  const raw = String(title || '').trim();
+  if (!raw) return '';
+  const cleaned = raw.replace(NOISE_TAG_RE, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned || raw;
+}
+
+function isPlaceholderTitle(title) {
+  const s = String(title || '').trim();
+  if (!s) return true;
+  if (PLACEHOLDER_TITLE_RE.test(s)) return true;
+  if (/^https?:\/\//i.test(s)) return true;
+  return false;
+}
+
+function resolveHistoryTitle(item) {
+  const candidates = [item.title, item.file_name, item.playlist_title];
+  for (const cand of candidates) {
+    if (!isPlaceholderTitle(cand)) {
+      return cleanTrackTitle(cand);
+    }
+  }
+  return 'Pista descargada';
+}
+
 function loadHistory() {
   try {
     const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((it) => it && typeof it === 'object' && !PLACEHOLDER_TITLE_RE.test(String(it.title || '').trim()));
   } catch (_) {
     return [];
   }
@@ -506,7 +548,8 @@ function renderHistory() {
     const title = document.createElement('span');
     title.className = 'history-title';
     const trackPrefix = item.track_number ? `${item.track_number} ` : '';
-    title.textContent = `${trackPrefix}${item.title || item.url}`;
+    const displayTitle = resolveHistoryTitle(item);
+    title.textContent = `${trackPrefix}${displayTitle}`;
 
     const badge = document.createElement('span');
     badge.className = `badge ${item.status || 'pending'}`;
@@ -966,6 +1009,129 @@ async function fetchPreview(url, options = {}) {
   }
 }
 
+function renderMultiPreviewCards(urls) {
+  if (!multiPreviewList) return;
+  if (!Array.isArray(urls) || urls.length <= 1) {
+    multiPreviewList.hidden = true;
+    multiPreviewList.replaceChildren();
+    return;
+  }
+  if (previewCard) {
+    previewCard.classList.remove('visible', 'is-loading');
+    previewCard.removeAttribute('aria-busy');
+  }
+  multiPreviewList.hidden = false;
+  multiPreviewList.replaceChildren();
+
+  urls.forEach((url) => {
+    const entry = multiPreviewMap.get(url);
+    const card = document.createElement('div');
+    card.className = 'multi-preview-card';
+
+    const thumb = document.createElement('img');
+    thumb.className = 'preview-thumb';
+    thumb.alt = 'Portada';
+    attachCoverErrorHandler(thumb);
+    setImageSource(thumb, (entry && (entry.thumbnail || entry.thumbnail_url)) || '');
+    card.appendChild(thumb);
+
+    const meta = document.createElement('div');
+    meta.className = 'preview-meta';
+
+    const titleEl = document.createElement('strong');
+    titleEl.className = 'preview-title';
+    if (!entry || entry.loading) {
+      titleEl.textContent = 'Cargando vista previa...';
+    } else if (entry.error) {
+      titleEl.textContent = entry.error;
+    } else {
+      titleEl.textContent = cleanTrackTitle(entry.title || '') || entry.title || 'Playlist / Canción';
+    }
+    meta.appendChild(titleEl);
+
+    const badges = document.createElement('div');
+    badges.className = 'preview-badges';
+    if (entry && !entry.loading && !entry.error) {
+      const typeBadge = document.createElement('span');
+      typeBadge.className = 'badge badge-accent';
+      typeBadge.textContent = entry.is_playlist ? 'Playlist' : 'Canción';
+      badges.appendChild(typeBadge);
+
+      const count = Number(entry.track_count || 1);
+      const countBadge = document.createElement('span');
+      countBadge.className = 'badge';
+      countBadge.textContent = count === 1 ? '1 pista' : `${count} pistas`;
+      badges.appendChild(countBadge);
+    }
+    meta.appendChild(badges);
+    card.appendChild(meta);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn-secondary btn-xs multi-preview-remove-btn';
+    removeBtn.textContent = 'Quitar';
+    removeBtn.setAttribute('aria-label', 'Quitar URL de la lista');
+    removeBtn.addEventListener('click', () => {
+      multiPreviewMap.delete(url);
+      const remaining = parseInputUrls(urlInput.value).filter((u) => u !== url);
+      urlInput.value = remaining.join('\n');
+      handleUrlsChanged(remaining);
+    });
+    card.appendChild(removeBtn);
+
+    multiPreviewList.appendChild(card);
+  });
+}
+
+async function fetchMultiPreviews(urls) {
+  renderMultiPreviewCards(urls);
+  const { format } = parseFormatQuality();
+  await Promise.all(
+    urls.map(async (url) => {
+      if (!/^https?:\/\//i.test(url)) return;
+      const existing = multiPreviewMap.get(url);
+      if (existing && !existing.loading && !existing.error) return;
+      multiPreviewMap.set(url, { loading: true });
+      renderMultiPreviewCards(parseInputUrls(urlInput.value));
+      try {
+        const res = await fetch(`/api/preview?_t=${Date.now()}`, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-cache',
+            'X-CSRF-Token': csrfToken,
+          },
+          body: JSON.stringify({ url, format }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          multiPreviewMap.set(url, { error: err.error || 'Error al cargar vista previa' });
+        } else {
+          const data = await res.json();
+          multiPreviewMap.set(url, data);
+        }
+      } catch (_) {
+        multiPreviewMap.set(url, { error: 'Sin conexión al obtener vista previa' });
+      }
+      renderMultiPreviewCards(parseInputUrls(urlInput.value));
+    })
+  );
+}
+
+function handleUrlsChanged(urls, options = {}) {
+  if (urls.length > 1) {
+    currentPreview = null;
+    fetchMultiPreviews(urls);
+  } else {
+    if (multiPreviewList) {
+      multiPreviewList.hidden = true;
+      multiPreviewList.replaceChildren();
+    }
+    fetchPreview(urls[0] || '', options);
+  }
+}
+
 async function init() {
   renderRecentDirChips();
   renderHistory();
@@ -990,6 +1156,27 @@ async function init() {
       if (data.default_dir) {
         destInput.value = data.default_dir;
         if (loadRecentDirs().length === 0) saveRecentDir(data.default_dir);
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const currentDirs = loadRecentDirs();
+    if (currentDirs.length > 0) {
+      const valRes = await fetch('/api/validate-dirs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken,
+        },
+        body: JSON.stringify({ paths: currentDirs }),
+      });
+      if (valRes.ok) {
+        const valData = await valRes.json();
+        if (Array.isArray(valData.valid)) {
+          localStorage.setItem(RECENT_DIRS_KEY, JSON.stringify(valData.valid.slice(0, 5)));
+          renderRecentDirChips();
+        }
       }
     }
   } catch (_) {}
@@ -1376,7 +1563,7 @@ if (pasteBtn) {
         urlInput.value = text.trim();
         const urls = parseInputUrls(urlInput.value);
         if (urls.length > 0) {
-          fetchPreview(urls[0]);
+          handleUrlsChanged(urls);
         }
       }
     } catch (_) {
@@ -1567,6 +1754,125 @@ function renderLibrary() {
   });
 }
 
+function renderLibraryPlaylists() {
+  if (!libraryPlaylistsGrid) return;
+  libraryPlaylistsGrid.replaceChildren();
+  if (!Array.isArray(libraryPlaylists) || libraryPlaylists.length === 0) {
+    return;
+  }
+
+  const destVal = destInput ? destInput.value.trim() : '';
+
+  for (const pl of libraryPlaylists) {
+    const card = document.createElement('div');
+    card.className = 'library-playlist-card';
+
+    const cover = document.createElement('img');
+    cover.className = 'library-playlist-cover';
+    cover.alt = pl.name || 'Playlist';
+    attachCoverErrorHandler(cover);
+    setImageSource(cover, pl.thumbnail_url || '');
+    card.appendChild(cover);
+
+    const body = document.createElement('div');
+    body.className = 'library-playlist-body';
+
+    const title = document.createElement('strong');
+    title.className = 'library-playlist-title';
+    title.textContent = pl.name || 'Playlist';
+    body.appendChild(title);
+
+    const countRow = document.createElement('div');
+    countRow.className = 'library-playlist-counts';
+    const dlCount = Number(pl.downloaded_count || 0);
+    const expCount = Number(pl.expected_count || dlCount);
+    const countSpan = document.createElement('span');
+    countSpan.className = 'sub';
+    countSpan.textContent = `${dlCount} / ${expCount} pistas`;
+    countRow.appendChild(countSpan);
+
+    const missingCount = Number(pl.missing_count || (Array.isArray(pl.missing) ? pl.missing.length : 0));
+    if (missingCount > 0) {
+      const missBadge = document.createElement('span');
+      missBadge.className = 'badge badge-warning';
+      missBadge.textContent = `${missingCount} faltantes`;
+      countRow.appendChild(missBadge);
+    }
+    body.appendChild(countRow);
+
+    const actions = document.createElement('div');
+    actions.className = 'library-playlist-actions';
+
+    const playPlBtn = document.createElement('button');
+    playPlBtn.type = 'button';
+    playPlBtn.className = 'btn-secondary btn-xs';
+    playPlBtn.textContent = 'Reproducir playlist';
+    playPlBtn.disabled = !Array.isArray(pl.tracks) || pl.tracks.length === 0;
+    playPlBtn.addEventListener('click', () => {
+      if (!Array.isArray(pl.tracks) || pl.tracks.length === 0) return;
+      playableQueue = pl.tracks.map((item) => {
+        const params = new URLSearchParams({ path: item.relative_path || item.path || item.name });
+        if (destVal) params.set('dest_dir', destVal);
+        return {
+          title: item.title || item.name,
+          author: pl.name || 'Playlist',
+          playlist_title: pl.name || '',
+          thumbnail_url: pl.thumbnail_url || '',
+          audio_url: `/api/library/audio?${params.toString()}`,
+        };
+      });
+      playTrackAtIndex(0);
+    });
+    actions.appendChild(playPlBtn);
+
+    if (pl.url || missingCount > 0) {
+      const fillBtn = document.createElement('button');
+      fillBtn.type = 'button';
+      fillBtn.className = 'primary btn-xs';
+      fillBtn.textContent = 'Completar faltantes';
+      fillBtn.addEventListener('click', async () => {
+        setButtonLoading(fillBtn, true, 'Revisando...');
+        const { format, quality } = parseFormatQuality();
+        try {
+          const res = await fetch('/api/library/sync-playlist', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': csrfToken,
+            },
+            body: JSON.stringify({
+              folder: pl.folder || pl.name,
+              url: pl.url || '',
+              dest_dir: destVal,
+              format,
+              quality,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.job_id) {
+            switchViewTab('downloader');
+            startMonitoring(data.job_id);
+          } else if (res.ok && data.status === 'up_to_date') {
+            fillBtn.textContent = 'Al día ✓';
+            setTimeout(() => loadLibrary(), 1200);
+          } else {
+            showFormError(data.error || 'No se pudieron completar las pistas faltantes.');
+          }
+        } catch (_) {
+          showFormError('Error de conexión al sincronizar la playlist.');
+        } finally {
+          setButtonLoading(fillBtn, false);
+        }
+      });
+      actions.appendChild(fillBtn);
+    }
+
+    body.appendChild(actions);
+    card.appendChild(body);
+    libraryPlaylistsGrid.appendChild(card);
+  }
+}
+
 async function loadLibrary() {
   if (!libraryList) return;
   const destVal = destInput ? destInput.value.trim() : '';
@@ -1578,12 +1884,14 @@ async function loadLibrary() {
     if (!res.ok) return;
     const data = await res.json();
     libraryItems = Array.isArray(data.tracks) ? data.tracks : [];
+    libraryPlaylists = Array.isArray(data.playlists) ? data.playlists : [];
     if (libraryCountBadge) {
       libraryCountBadge.textContent = String(libraryItems.length);
     }
     if (libraryDirLabel && data.directory) {
       libraryDirLabel.textContent = data.directory;
     }
+    renderLibraryPlaylists();
     renderLibrary();
   } catch (_) {}
 }
@@ -1596,6 +1904,49 @@ if (tabLibrary) {
 }
 if (libraryRefreshBtn) {
   libraryRefreshBtn.addEventListener('click', loadLibrary);
+}
+if (librarySyncAllBtn) {
+  librarySyncAllBtn.addEventListener('click', async () => {
+    setButtonLoading(librarySyncAllBtn, true, 'Sincronizando...');
+    const destVal = destInput ? destInput.value.trim() : '';
+    const { format, quality } = parseFormatQuality();
+    try {
+      const res = await fetch('/api/library/sync-all', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken,
+        },
+        body: JSON.stringify({ dest_dir: destVal, format, quality }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.queued_jobs) && data.queued_jobs.length > 0) {
+        switchViewTab('downloader');
+        startMonitoring(data.queued_jobs[0].job_id);
+      } else {
+        await loadLibrary();
+      }
+    } catch (_) {
+      showFormError('Error de conexión al sincronizar las playlists.');
+    } finally {
+      setButtonLoading(librarySyncAllBtn, false);
+    }
+  });
+}
+if (clearFailedHistoryBtn) {
+  clearFailedHistoryBtn.addEventListener('click', async () => {
+    try {
+      await fetch('/api/jobs/clear-failed', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': csrfToken },
+      });
+    } catch (_) {}
+    const cleaned = loadHistory().filter(
+      (it) => it.status !== 'failed' && it.status !== 'cancelled'
+    );
+    saveHistory(cleaned);
+    renderHistory();
+  });
 }
 if (librarySearch) {
   librarySearch.addEventListener('input', renderLibrary);
@@ -1614,8 +1965,7 @@ if (historyPlaylistFilter) {
 urlInput.addEventListener('input', () => {
   clearTimeout(previewTimer);
   const urls = parseInputUrls(urlInput.value);
-  const val = urls[0] || '';
-  previewTimer = setTimeout(() => fetchPreview(val), 450);
+  previewTimer = setTimeout(() => handleUrlsChanged(urls), 450);
 });
 
 if (previewRefreshBtn) {
@@ -1686,6 +2036,8 @@ form.addEventListener('submit', async (e) => {
   const isAlreadyActive = Boolean(currentJobId && !progressCard.hidden && cancelBtn && !cancelBtn.disabled);
   for (let idx = 0; idx < urls.length; idx += 1) {
     const url = urls[idx];
+    const multiMeta = urls.length > 1 ? multiPreviewMap.get(url) : null;
+    const previewSource = urls.length === 1 ? currentPreview : multiMeta;
     const payload = {
       url,
       dest_dir: destDir,
@@ -1694,17 +2046,25 @@ form.addEventListener('submit', async (e) => {
       concurrency,
       skip_duplicates: skipDuplicatesCheckbox ? skipDuplicatesCheckbox.checked : false,
     };
+    if (previewSource && !previewSource.loading && !previewSource.error) {
+      if (previewSource.is_playlist && previewSource.title) {
+        payload.playlist_title = previewSource.title;
+      }
+      if (previewSource.thumbnail || previewSource.thumbnail_url) {
+        payload.thumbnail_url = previewSource.thumbnail || previewSource.thumbnail_url;
+      }
+    }
     if (urls.length === 1 && Array.isArray(selectedTracks) && selectedTracks.length > 0) {
       payload.selected_tracks = selectedTracks;
     }
     if (
-      urls.length === 1 &&
-      currentPreview &&
-      Array.isArray(currentPreview.tracks) &&
-      currentPreview.tracks.length > 0
+      previewSource &&
+      Array.isArray(previewSource.tracks) &&
+      previewSource.tracks.length > 0
     ) {
-      const selectedSet = Array.isArray(selectedTracks) ? new Set(selectedTracks) : null;
-      payload.tracks = currentPreview.tracks
+      const selectedSet =
+        urls.length === 1 && Array.isArray(selectedTracks) ? new Set(selectedTracks) : null;
+      payload.tracks = previewSource.tracks
         .filter((t) => !selectedSet || selectedSet.has(t.index))
         .map((t) => ({
           index: t.index,

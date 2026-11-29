@@ -143,6 +143,58 @@ class JobManager:
         jobs.sort(key=lambda j: j.created_at, reverse=True)
         return jobs
 
+    def clear_failed_jobs(self) -> int:
+        """Remove all failed and cancelled jobs from memory and persistence store."""
+        with self._lock:
+            to_remove = [
+                jid for jid, job in self._jobs.items() if job.status in {"failed", "cancelled"}
+            ]
+            for jid in to_remove:
+                self._jobs.pop(jid, None)
+                self._cancel_events.pop(jid, None)
+        if self._store is not None and hasattr(self._store, "delete_jobs_by_status"):
+            with self._store_lock:
+                self._store.delete_jobs_by_status(("failed", "cancelled"))
+        return len(to_remove)
+
+    def save_playlist_meta(
+        self,
+        *,
+        folder_name: str,
+        url: str,
+        title: str = "",
+        thumbnail_url: str | None = None,
+        expected_count: int = 0,
+        tracks: list[dict] | None = None,
+        dest_dir: str = "",
+    ) -> None:
+        """Persist playlist source URL and metadata if store supports it."""
+        if self._store is not None and hasattr(self._store, "save_playlist"):
+            with self._store_lock:
+                self._store.save_playlist(
+                    folder_name=folder_name,
+                    url=url,
+                    title=title,
+                    thumbnail_url=thumbnail_url,
+                    expected_count=expected_count,
+                    tracks=tracks,
+                    dest_dir=dest_dir,
+                )
+
+    def list_saved_playlists(self) -> list[dict]:
+        """Return saved playlists from persistence store if supported."""
+        if self._store is not None and hasattr(self._store, "list_playlists"):
+            with self._store_lock:
+                return list(self._store.list_playlists())
+        return []
+
+    def get_saved_playlist(self, folder_name: str) -> dict | None:
+        """Return a single saved playlist from persistence store if supported."""
+        if self._store is not None and hasattr(self._store, "get_playlist"):
+            with self._store_lock:
+                return self._store.get_playlist(folder_name)
+        return None
+
     def retry_job(self, job_id: str) -> JobState | None:
         """Re-enqueue a finished job using its original request. Returns None if unknown."""
         with self._lock:
@@ -263,7 +315,9 @@ class JobManager:
 
             with self._archive_lock:
                 promoted = self._promote_staged_audio(staging_dir, job.request.dest_dir)
-                if job.request.is_playlist and promoted:
+                if not promoted and manifest.downloaded and (self._staging_root / "Sencillos").is_dir():
+                    promoted = self._promote_staged_audio(self._staging_root, job.request.dest_dir)
+                if promoted:
                     self._write_playlist_m3u(promoted, job.request.dest_dir)
             self._fs.cleanup_dir(staging_dir)
 
@@ -299,6 +353,31 @@ class JobManager:
                         )
                     except TypeError:
                         self._store.record_downloaded_ids(downloaded_ids)
+            if completed.request.is_playlist and promoted:
+                resolved_dest = completed.request.dest_dir.resolve()
+                folders = [
+                    p.parent for p in promoted if p.parent.resolve() != resolved_dest
+                ]
+                if folders:
+                    folder_name = folders[0].name
+                    expected_count = max(
+                        len(completed.request.track_metadata),
+                        len(manifest.tracks),
+                        len(promoted),
+                    )
+                    tracks_list = (
+                        [dict(t) for t in completed.request.track_metadata]
+                        if completed.request.track_metadata
+                        else None
+                    )
+                    self.save_playlist_meta(
+                        folder_name=folder_name,
+                        url=completed.request.url,
+                        title=folder_name,
+                        expected_count=expected_count,
+                        tracks=tracks_list,
+                        dest_dir=str(completed.request.dest_dir),
+                    )
             self._persist_job(completed)
 
             payload = final_snap.to_dict()
@@ -380,7 +459,19 @@ class JobManager:
         for folder, tracks in by_folder.items():
             m3u_name = f"{folder.name}.m3u"
             m3u_path = folder / m3u_name
-            lines = ["#EXTM3U", *(t.name for t in tracks)]
+            if folder.name == "Sencillos" and folder.is_dir():
+                all_tracks = sorted(
+                    (
+                        p
+                        for p in folder.iterdir()
+                        if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS
+                    ),
+                    key=lambda p: p.name.lower(),
+                )
+                track_names = [t.name for t in all_tracks] if all_tracks else [t.name for t in tracks]
+            else:
+                track_names = [t.name for t in tracks]
+            lines = ["#EXTM3U", *track_names]
             m3u_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def _transition_and_publish(

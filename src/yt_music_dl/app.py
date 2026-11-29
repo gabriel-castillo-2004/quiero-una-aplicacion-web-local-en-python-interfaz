@@ -31,6 +31,7 @@ from yt_music_dl.models import ALLOWED_AUDIO_FORMATS, AudioFormat, DownloadReque
 from yt_music_dl.ports import EventBusPort, FileSystemPort, PreflightPort
 from yt_music_dl.validation import (
     ValidationError,
+    clean_track_title,
     is_playlist_url,
     resolve_safe_library_path,
     validate_destination_dir,
@@ -39,6 +40,8 @@ from yt_music_dl.validation import (
 
 ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
 _RANGE_HEADER_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+_PLACEHOLDER_TITLE_RE = re.compile(r"^(?:undefined|null|none|entry-\d+|track-\d+)$", re.IGNORECASE)
+_TRACK_INDEX_PREFIX_RE = re.compile(r"^(\d{1,3})\s*-\s*(.+)$")
 _AUDIO_MIME_OVERRIDES = {
     ".mp3": "audio/mpeg",
     ".m4a": "audio/mp4",
@@ -294,7 +297,90 @@ def create_app(
         if fmt:
             items = [it for it in items if str(it.get("format", "")).lower() == fmt]
 
-        return jsonify({"directory": str(library_dir), "tracks": items}), 200
+        list_playlists_fn = getattr(job_manager, "list_saved_playlists", None)
+        saved_list = list_playlists_fn() if callable(list_playlists_fn) else []
+        saved_by_folder: dict[str, dict[str, Any]] = {
+            str(pl.get("folder_name", "")): pl for pl in saved_list if pl.get("folder_name")
+        }
+
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for it in items:
+            folder_key = str(it.get("folder") or "")
+            grouped.setdefault(folder_key, []).append(it)
+
+        playlists_out: list[dict[str, Any]] = []
+        for folder_key, folder_tracks in sorted(grouped.items(), key=lambda kv: kv[0].lower()):
+            display_name = folder_key or "Raíz"
+            saved = saved_by_folder.get(folder_key) or saved_by_folder.get(display_name)
+            present_indices: set[int] = set()
+            present_stems: set[str] = set()
+            for tr in folder_tracks:
+                stem = Path(str(tr.get("name") or "")).stem
+                present_stems.add(stem.lower())
+                m = _TRACK_INDEX_PREFIX_RE.match(stem)
+                if m:
+                    present_indices.add(int(m.group(1)))
+                    present_stems.add(m.group(2).strip().lower())
+
+            missing: list[dict[str, Any]] = []
+            saved_tracks = saved.get("tracks") if isinstance(saved, dict) else None
+            if isinstance(saved_tracks, list) and saved_tracks:
+                for idx_pos, st in enumerate(saved_tracks, start=1):
+                    if not isinstance(st, dict):
+                        continue
+                    t_idx = int(st.get("index") or idx_pos)
+                    t_title = clean_track_title(str(st.get("title") or f"Pista {t_idx}"))
+                    sanitized_title = fs.sanitize_name(t_title).lower()
+                    if t_idx not in present_indices and sanitized_title not in present_stems:
+                        missing.append(
+                            {
+                                "index": t_idx,
+                                "id": st.get("id"),
+                                "title": t_title,
+                                "url": st.get("url"),
+                            }
+                        )
+                expected_count = max(
+                    len(folder_tracks),
+                    int(saved.get("expected_count") or 0),
+                    len(saved_tracks),
+                )
+            else:
+                max_idx = max(present_indices) if present_indices else 0
+                expected_count = max(
+                    len(folder_tracks),
+                    max_idx,
+                    int((saved or {}).get("expected_count") or 0),
+                )
+                if max_idx > len(folder_tracks) and folder_key and folder_key != "Sencillos":
+                    for i in range(1, max_idx + 1):
+                        if i not in present_indices:
+                            missing.append({"index": i, "title": f"Pista {i}"})
+
+            playlists_out.append(
+                {
+                    "name": display_name,
+                    "folder": folder_key,
+                    "downloaded_count": len(folder_tracks),
+                    "expected_count": expected_count,
+                    "missing": missing,
+                    "missing_count": len(missing),
+                    "url": saved.get("url") if isinstance(saved, dict) else None,
+                    "thumbnail_url": saved.get("thumbnail_url") if isinstance(saved, dict) else None,
+                    "tracks": folder_tracks,
+                }
+            )
+
+        return (
+            jsonify(
+                {
+                    "directory": str(library_dir),
+                    "tracks": items,
+                    "playlists": playlists_out,
+                }
+            ),
+            200,
+        )
 
     @app.get("/api/library/audio")
     def stream_library_audio() -> Response | tuple[Response, int]:
@@ -475,25 +561,282 @@ def create_app(
                     )
 
         audio_format: AudioFormat = cast(AudioFormat, raw_format)
+        is_pl = is_playlist_url(clean_url)
         req = DownloadRequest(
             url=clean_url,
             dest_dir=dest_path,
             audio_format=audio_format,
-            is_playlist=is_playlist_url(clean_url),
+            is_playlist=is_pl,
             quality=raw_quality,
             selected_tracks=selected_tracks,
             skip_duplicates=skip_duplicates,
             concurrency=raw_concurrency,
             track_metadata=tuple(track_metadata),
         )
+        if is_pl and hasattr(job_manager, "save_playlist_meta"):
+            pl_title = str(payload.get("playlist_title") or "").strip()
+            pl_thumb = payload.get("thumbnail_url")
+            if pl_title:
+                job_manager.save_playlist_meta(
+                    folder_name=fs.sanitize_name(pl_title),
+                    url=clean_url,
+                    title=pl_title,
+                    thumbnail_url=str(pl_thumb) if pl_thumb else None,
+                    expected_count=len(track_metadata),
+                    tracks=track_metadata or None,
+                    dest_dir=str(dest_path),
+                )
         job = job_manager.submit_job(req)
         return jsonify({"job_id": job.job_id, "status": job.status}), 201
+
+    @app.post("/api/validate-dirs")
+    def validate_dirs() -> tuple[Response, int]:
+        payload: dict[str, Any] = request.get_json(silent=True) or {}
+        raw_paths = payload.get("paths") or []
+        valid: list[str] = []
+        if isinstance(raw_paths, list):
+            for raw in raw_paths:
+                if not isinstance(raw, str) or not raw.strip():
+                    continue
+                try:
+                    resolved = fs.resolve_dir(raw)
+                    if resolved.is_dir():
+                        valid.append(str(resolved))
+                except Exception:
+                    continue
+        return jsonify({"valid": valid}), 200
+
+    @app.post("/api/library/sync-playlist")
+    def sync_playlist() -> tuple[Response, int]:
+        payload: dict[str, Any] = request.get_json(silent=True) or {}
+        folder = str(payload.get("folder") or "").strip()
+        raw_url = str(payload.get("url") or "").strip()
+        raw_dest = str(payload.get("dest_dir") or fs.default_music_dir())
+        raw_format = str(payload.get("format", "mp3")).lower()
+        raw_quality = str(payload.get("quality", "192")).lower()
+
+        if raw_format not in ALLOWED_AUDIO_FORMATS:
+            raw_format = "mp3"
+        if raw_quality not in {"320", "192", "best"}:
+            raw_quality = "192"
+
+        if not raw_url and folder and hasattr(job_manager, "get_saved_playlist"):
+            saved = job_manager.get_saved_playlist(folder)
+            if saved:
+                raw_url = str(saved.get("url") or "")
+
+        if not raw_url:
+            return jsonify({"error": "No hay URL guardada para esta playlist."}), 400
+
+        try:
+            clean_url = validate_youtube_url(raw_url)
+            dest_path = validate_destination_dir(raw_dest, fs)
+        except ValidationError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        try:
+            metadata = preview_adapter.preview(clean_url, refresh=True)
+        except Exception as exc:
+            return jsonify({"error": f"No se pudo inspeccionar la playlist: {exc}"}), 422
+
+        tracks = metadata.get("tracks") or []
+        pl_title = str(metadata.get("title") or folder or "Playlist")
+        folder_name = folder or fs.sanitize_name(pl_title)
+        pl_dir = dest_path / folder_name
+        present_indices: set[int] = set()
+        present_stems: set[str] = set()
+        if pl_dir.is_dir():
+            for f in pl_dir.iterdir():
+                if f.is_file():
+                    present_stems.add(f.stem.lower())
+                    m = _TRACK_INDEX_PREFIX_RE.match(f.stem)
+                    if m:
+                        present_indices.add(int(m.group(1)))
+                        present_stems.add(m.group(2).strip().lower())
+
+        missing_indices: list[int] = []
+        missing_tracks: list[dict[str, Any]] = []
+        for idx_pos, tr in enumerate(tracks, start=1):
+            if not isinstance(tr, dict):
+                continue
+            t_idx = int(tr.get("index") or idx_pos)
+            t_title = clean_track_title(str(tr.get("title") or f"Pista {t_idx}"))
+            if t_idx not in present_indices and fs.sanitize_name(t_title).lower() not in present_stems:
+                missing_indices.append(t_idx)
+                missing_tracks.append(tr)
+
+        if hasattr(job_manager, "save_playlist_meta"):
+            job_manager.save_playlist_meta(
+                folder_name=folder_name,
+                url=clean_url,
+                title=pl_title,
+                thumbnail_url=metadata.get("thumbnail") or metadata.get("thumbnail_url"),
+                expected_count=len(tracks),
+                tracks=tracks,
+                dest_dir=str(dest_path),
+            )
+
+        if not missing_indices:
+            return jsonify({"status": "up_to_date", "missing_count": 0, "folder": folder_name}), 200
+
+        req = DownloadRequest(
+            url=clean_url,
+            dest_dir=dest_path,
+            audio_format=cast(AudioFormat, raw_format),
+            is_playlist=True,
+            quality=raw_quality,
+            selected_tracks=tuple(missing_indices),
+            skip_duplicates=True,
+            track_metadata=tuple(missing_tracks),
+        )
+        job = job_manager.submit_job(req)
+        return (
+            jsonify(
+                {
+                    "status": "queued",
+                    "job_id": job.job_id,
+                    "folder": folder_name,
+                    "missing_count": len(missing_indices),
+                }
+            ),
+            201,
+        )
+
+    @app.post("/api/library/sync-all")
+    def sync_all_playlists() -> tuple[Response, int]:
+        payload: dict[str, Any] = request.get_json(silent=True) or {}
+        raw_dest = str(payload.get("dest_dir") or fs.default_music_dir())
+        raw_format = str(payload.get("format", "mp3")).lower()
+        raw_quality = str(payload.get("quality", "192")).lower()
+        if raw_format not in ALLOWED_AUDIO_FORMATS:
+            raw_format = "mp3"
+        if raw_quality not in {"320", "192", "best"}:
+            raw_quality = "192"
+
+        try:
+            dest_path = validate_destination_dir(raw_dest, fs)
+        except ValidationError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        saved_list = (
+            job_manager.list_saved_playlists()
+            if hasattr(job_manager, "list_saved_playlists")
+            else []
+        )
+        queued_jobs: list[dict[str, Any]] = []
+        up_to_date: list[str] = []
+        errors: list[dict[str, str]] = []
+
+        for pl in saved_list:
+            pl_url = str(pl.get("url") or "").strip()
+            folder_name = str(pl.get("folder_name") or "").strip()
+            if not pl_url or not folder_name:
+                continue
+            try:
+                clean_url = validate_youtube_url(pl_url)
+                metadata = preview_adapter.preview(clean_url, refresh=True)
+            except Exception as exc:
+                errors.append({"folder": folder_name, "error": str(exc)})
+                continue
+
+            tracks = metadata.get("tracks") or []
+            pl_dir = dest_path / folder_name
+            present_indices: set[int] = set()
+            present_stems: set[str] = set()
+            if pl_dir.is_dir():
+                for f in pl_dir.iterdir():
+                    if f.is_file():
+                        present_stems.add(f.stem.lower())
+                        m = _TRACK_INDEX_PREFIX_RE.match(f.stem)
+                        if m:
+                            present_indices.add(int(m.group(1)))
+                            present_stems.add(m.group(2).strip().lower())
+
+            missing_indices: list[int] = []
+            missing_tracks: list[dict[str, Any]] = []
+            for idx_pos, tr in enumerate(tracks, start=1):
+                if not isinstance(tr, dict):
+                    continue
+                t_idx = int(tr.get("index") or idx_pos)
+                t_title = clean_track_title(str(tr.get("title") or f"Pista {t_idx}"))
+                if (
+                    t_idx not in present_indices
+                    and fs.sanitize_name(t_title).lower() not in present_stems
+                ):
+                    missing_indices.append(t_idx)
+                    missing_tracks.append(tr)
+
+            if hasattr(job_manager, "save_playlist_meta"):
+                job_manager.save_playlist_meta(
+                    folder_name=folder_name,
+                    url=clean_url,
+                    title=str(metadata.get("title") or folder_name),
+                    thumbnail_url=metadata.get("thumbnail") or metadata.get("thumbnail_url"),
+                    expected_count=len(tracks),
+                    tracks=tracks,
+                    dest_dir=str(dest_path),
+                )
+
+            if not missing_indices:
+                up_to_date.append(folder_name)
+                continue
+
+            req = DownloadRequest(
+                url=clean_url,
+                dest_dir=dest_path,
+                audio_format=cast(AudioFormat, raw_format),
+                is_playlist=True,
+                quality=raw_quality,
+                selected_tracks=tuple(missing_indices),
+                skip_duplicates=True,
+                track_metadata=tuple(missing_tracks),
+            )
+            job = job_manager.submit_job(req)
+            queued_jobs.append(
+                {
+                    "job_id": job.job_id,
+                    "folder": folder_name,
+                    "missing_count": len(missing_indices),
+                }
+            )
+
+        return (
+            jsonify(
+                {
+                    "queued_jobs": queued_jobs,
+                    "up_to_date": up_to_date,
+                    "errors": errors,
+                }
+            ),
+            200,
+        )
+
+    @app.post("/api/jobs/clear-failed")
+    def clear_failed_jobs() -> tuple[Response, int]:
+        clear_fn = getattr(job_manager, "clear_failed_jobs", None)
+        cleared = clear_fn() if callable(clear_fn) else 0
+        return jsonify({"cleared": cleared}), 200
 
     @app.get("/api/jobs")
     def list_jobs() -> tuple[Response, int]:
         list_fn = getattr(job_manager, "list_jobs", None)
         jobs = list_fn() if callable(list_fn) else []
-        return jsonify({"jobs": [j.to_dict() for j in jobs]}), 200
+        serialized: list[dict[str, Any]] = []
+        for j in jobs:
+            d = j.to_dict()
+            manifest = d.get("manifest")
+            if isinstance(manifest, dict) and isinstance(manifest.get("tracks"), list):
+                cleaned_tracks = []
+                for tr in manifest["tracks"]:
+                    if not isinstance(tr, dict):
+                        continue
+                    t_title = str(tr.get("title") or "").strip()
+                    if _PLACEHOLDER_TITLE_RE.match(t_title):
+                        continue
+                    cleaned_tracks.append({**tr, "title": clean_track_title(t_title) or t_title})
+                manifest["tracks"] = cleaned_tracks
+            serialized.append(d)
+        return jsonify({"jobs": serialized}), 200
 
     @app.get("/api/jobs/<job_id>")
     def get_job(job_id: str) -> tuple[Response, int]:
