@@ -171,6 +171,10 @@
             <input id="normalize-audio-checkbox" name="normalize" type="checkbox" />
             <span>Normalizar volumen (ReplayGain)</span>
           </label>
+          <label class="checkbox-field" for="brave-cookies-checkbox">
+            <input id="brave-cookies-checkbox" name="use_brave_cookies" type="checkbox" />
+            <span>Usar cookies de Brave para evitar bloqueos</span>
+          </label>
         </div>
 
         <div class="actions">
@@ -317,6 +321,7 @@
         <div class="kpi-card">
           <span class="kpi-label">En cuarentena</span>
           <strong id="kpi-quarantine" class="kpi-value">0</strong>
+          <button id="retry-quarantine-btn" type="button" class="btn-secondary btn-xs">Reintentar pistas en cuarentena</button>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">Circuit Breaker</span>

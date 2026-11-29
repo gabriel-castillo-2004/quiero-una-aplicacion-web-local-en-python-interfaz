@@ -160,6 +160,7 @@ class DownloadRequest:
     concurrency: int = 1
     normalize: bool = False
     track_metadata: tuple[dict[str, Any], ...] = ()
+    use_brave_cookies: bool = False
 
 
 @dataclass(frozen=True, slots=True)

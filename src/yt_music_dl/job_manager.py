@@ -7,7 +7,7 @@ from pathlib import Path
 import queue
 import threading
 import time
-from typing import Any
+from typing import Any, cast
 import uuid
 
 from yt_music_dl.adapters.ytdlp_adapter import (
@@ -16,13 +16,16 @@ from yt_music_dl.adapters.ytdlp_adapter import (
     classify_error,
 )
 from yt_music_dl.models import (
+    ALLOWED_AUDIO_FORMATS,
     TERMINAL_STATUSES,
+    AudioFormat,
     DownloadManifest,
     DownloadRequest,
     JobState,
     ProgressSnapshot,
 )
 from yt_music_dl.ports import DownloaderPort, EventBusPort, FileSystemPort, PersistencePort
+from yt_music_dl.validation import is_playlist_url
 
 AUDIO_EXTENSIONS = frozenset(
     {".mp3", ".m4a", ".webm", ".opus", ".ogg", ".aac", ".flac", ".wav", ".mp4"}
@@ -407,6 +410,65 @@ class JobManager:
             raise ValueError(f"Job {job_id} is still active ({existing.status}).")
         return self.submit_job(existing.request)
 
+    def retry_quarantined(
+        self,
+        *,
+        dest_dir: Path | None = None,
+        audio_format: AudioFormat = "mp3",
+        quality: str = "192",
+        use_brave_cookies: bool = False,
+    ) -> dict[str, Any]:
+        """Reset QUARANTINE queue items to PENDING and re-queue them without duplicating completed tracks."""
+        if self._store is None or not hasattr(self._store, "reset_quarantined_to_pending"):
+            return {"retried_count": 0, "job_ids": []}
+
+        with self._store_lock:
+            quarantined_items = list(self._store.reset_quarantined_to_pending())
+
+        if not quarantined_items:
+            return {"retried_count": 0, "job_ids": []}
+
+        job_ids: list[str] = []
+        for item in quarantined_items:
+            item_url = str(item.get("url") or "").strip()
+            if not item_url:
+                continue
+            raw_dest = str(item.get("dest_dir") or "").strip()
+            item_dest = (
+                dest_dir
+                if dest_dir is not None
+                else (Path(raw_dest) if raw_dest else self._fs.default_music_dir())
+            )
+            raw_fmt = str(item.get("audio_format") or audio_format).strip().lower()
+            item_fmt = cast(
+                AudioFormat,
+                raw_fmt if raw_fmt in ALLOWED_AUDIO_FORMATS else audio_format,
+            )
+            t_idx = int(item.get("track_index") or 1)
+            v_id = str(item.get("video_id") or "")
+            t_title = str(item.get("title") or f"Pista {t_idx}")
+            req = DownloadRequest(
+                url=item_url,
+                dest_dir=item_dest,
+                audio_format=item_fmt,
+                is_playlist=is_playlist_url(item_url),
+                quality=quality,
+                skip_duplicates=True,
+                use_brave_cookies=use_brave_cookies,
+                track_metadata=(
+                    {
+                        "index": t_idx,
+                        "id": v_id,
+                        "title": t_title,
+                        "url": item_url,
+                    },
+                ),
+            )
+            job = self.submit_job(req)
+            job_ids.append(job.job_id)
+
+        return {"retried_count": len(quarantined_items), "job_ids": job_ids}
+
     def cancel_job(self, job_id: str) -> bool:
         """Request cooperative cancellation of a job. Returns False if not found."""
         with self._lock:
@@ -476,37 +538,34 @@ class JobManager:
                 )
                 self._queue.task_done()
 
-    def _execute_job(self, job_id: str, worker_idx: int = 0) -> None:
-        with self._lock:
-            job = self._jobs.get(job_id)
-            cancel_ev = self._cancel_events.get(job_id)
-
-        if job is None or cancel_ev is None:
-            return
-
-        if job.status in TERMINAL_STATUSES:
-            return
-
-        if cancel_ev.is_set():
+    def _wait_for_circuit_breaker(
+        self,
+        job_id: str,
+        worker_idx: int,
+        cancel_ev: threading.Event,
+    ) -> bool:
+        """Wait for any active circuit-breaker cooldown; return False if cancelled."""
+        if not isinstance(self._downloader, YtDlpAdapter):
+            return True
+        rem_cooldown = self._circuit_breaker.remaining_cooldown_s()
+        if rem_cooldown <= 0:
+            return True
+        self._set_worker_state(
+            worker_idx,
+            status="cooldown",
+            job_id=job_id,
+            latency_state="SLOW",
+            latency_label="Enfriamiento Circuit Breaker",
+            message=f"Enfriamiento HTTP 429 ({rem_cooldown}s)",
+        )
+        self._shutdown_event.wait(timeout=rem_cooldown)
+        if cancel_ev.is_set() or self._shutdown_event.is_set():
             self._mark_cancelled(job_id)
-            return
+            return False
+        return True
 
-        if isinstance(self._downloader, YtDlpAdapter):
-            rem_cooldown = self._circuit_breaker.remaining_cooldown_s()
-            if rem_cooldown > 0:
-                self._set_worker_state(
-                    worker_idx,
-                    status="cooldown",
-                    job_id=job_id,
-                    latency_state="SLOW",
-                    latency_label="Enfriamiento Circuit Breaker",
-                    message=f"Enfriamiento HTTP 429 ({rem_cooldown}s)",
-                )
-                self._shutdown_event.wait(timeout=rem_cooldown)
-                if cancel_ev.is_set() or self._shutdown_event.is_set():
-                    self._mark_cancelled(job_id)
-                    return
-
+    def _prepare_job_staging(self, job: JobState, job_id: str) -> tuple[Path, Path]:
+        """Create the isolated staging directory and seed archive.txt if requested."""
         staging_dir = self._staging_root / job_id
         staging_dir.mkdir(parents=True, exist_ok=True)
         archive_path = job.request.dest_dir / "archive.txt"
@@ -515,34 +574,15 @@ class JobManager:
                 self._seed_archive_from_store(
                     archive_path, audio_format=job.request.audio_format
                 )
+        return staging_dir, archive_path
 
-        job_start_mono = time.monotonic()
-        last_timings = {"t_extract_ms": 0.0, "t_download_ms": 0.0, "t_ffmpeg_ms": 0.0}
-
-        self._set_worker_state(
-            worker_idx,
-            status="downloading",
-            job_id=job_id,
-            phase="extracting",
-            latency_state="HEALTHY",
-            latency_label="Normal",
-            last_heartbeat_at=time.time(),
-            message="Iniciando descarga",
-        )
-        self._update_queue_item(job_id, status="DOWNLOADING", latency_state="HEALTHY")
-
-        self._transition_and_publish(
-            job_id,
-            "downloading",
-            ProgressSnapshot(
-                job_id=job_id,
-                status="downloading",
-                progress=0.0,
-                message="Starting download",
-                last_heartbeat_at=time.time(),
-            ),
-            event_type="status",
-        )
+    def _make_progress_callback(
+        self,
+        job_id: str,
+        worker_idx: int,
+        last_timings: dict[str, float],
+    ) -> Callable[[ProgressSnapshot], None]:
+        """Build the progress callback that updates worker telemetry, state, and SSE."""
 
         def on_progress(snap: ProgressSnapshot) -> None:
             normalized = replace(
@@ -583,75 +623,262 @@ class JobManager:
                 self._jobs[job_id] = updated
             self._event_bus.publish(job_id, "progress", normalized.to_dict())
 
-        try:
-            manifest: DownloadManifest | None = None
-            last_exc: Exception | None = None
-            max_attempts = 3
-            for attempt in range(1, max_attempts + 1):
-                if cancel_ev.is_set():
-                    raise CancelledDownloadError("Cancelled before attempt")
-                try:
-                    manifest = self._downloader.download(
-                        job.request,
-                        staging_dir,
-                        archive_path,
-                        on_progress,
-                        cancel_ev.is_set,
-                    )
-                    break
-                except CancelledDownloadError:
-                    raise
-                except Exception as exc:
-                    last_exc = exc
-                    err_str = str(exc) or exc.__class__.__name__
-                    category = classify_error(err_str)
-                    if category == "HTTP_429" or "throttl" in err_str.lower():
-                        self._circuit_breaker.record_throttle()
+        return on_progress
 
-                    lat_state = "STALLED" if category == "STALLED_HEARTBEAT" else "ERROR"
-                    self._update_queue_item(
-                        job_id,
-                        attempts=attempt,
-                        error_category=category,
-                        error_detail=err_str[:500],
+    def _run_download_with_retries(
+        self,
+        job: JobState,
+        job_id: str,
+        worker_idx: int,
+        staging_dir: Path,
+        archive_path: Path,
+        cancel_ev: threading.Event,
+        on_progress: Callable[[ProgressSnapshot], None],
+    ) -> DownloadManifest:
+        """Execute downloader.download with bounded retry and quarantine accounting."""
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            if cancel_ev.is_set():
+                raise CancelledDownloadError("Cancelled before attempt")
+            try:
+                return self._downloader.download(
+                    job.request,
+                    staging_dir,
+                    archive_path,
+                    on_progress,
+                    cancel_ev.is_set,
+                )
+            except CancelledDownloadError:
+                raise
+            except Exception as exc:
+                err_str = str(exc) or exc.__class__.__name__
+                category = classify_error(err_str)
+                if category == "HTTP_429" or "throttl" in err_str.lower():
+                    self._circuit_breaker.record_throttle()
+
+                lat_state = "STALLED" if category == "STALLED_HEARTBEAT" else "ERROR"
+                self._update_queue_item(
+                    job_id,
+                    attempts=attempt,
+                    error_category=category,
+                    error_detail=err_str[:500],
+                    latency_state=lat_state,
+                )
+                if attempt < max_attempts and not cancel_ev.is_set():
+                    self._set_worker_state(
+                        worker_idx,
+                        status="retrying",
+                        job_id=job_id,
                         latency_state=lat_state,
+                        latency_label="Atascado · Reintentando",
+                        message=f"Atascado · Reintentando ({attempt}/{max_attempts})",
                     )
-                    if attempt < max_attempts and not cancel_ev.is_set():
-                        self._set_worker_state(
-                            worker_idx,
-                            status="retrying",
+                    self._event_bus.publish(
+                        job_id,
+                        "progress",
+                        ProgressSnapshot(
                             job_id=job_id,
+                            status="downloading",
+                            progress=0.0,
+                            message=f"Atascado · Reintentando ({attempt}/{max_attempts}): {err_str}",
                             latency_state=lat_state,
                             latency_label="Atascado · Reintentando",
-                            message=f"Atascado · Reintentando ({attempt}/{max_attempts})",
-                        )
-                        self._event_bus.publish(
-                            job_id,
-                            "progress",
-                            ProgressSnapshot(
-                                job_id=job_id,
-                                status="downloading",
-                                progress=0.0,
-                                message=f"Atascado · Reintentando ({attempt}/{max_attempts}): {err_str}",
-                                latency_state=lat_state,
-                                latency_label="Atascado · Reintentando",
-                                last_heartbeat_at=time.time(),
-                            ).to_dict(),
-                        )
-                        time.sleep(0.02)
-                        continue
-                    self._update_queue_item(
-                        job_id,
-                        status="QUARANTINE",
-                        attempts=attempt,
-                        error_category=category,
-                        error_detail=err_str[:500],
-                        latency_state="ERROR",
+                            last_heartbeat_at=time.time(),
+                        ).to_dict(),
                     )
-                    raise
+                    time.sleep(0.02)
+                    continue
+                self._update_queue_item(
+                    job_id,
+                    status="QUARANTINE",
+                    attempts=attempt,
+                    error_category=category,
+                    error_detail=err_str[:500],
+                    latency_state="ERROR",
+                )
+                raise
+        raise FatalDownloadError("Exhausted download attempts")
 
-            assert manifest is not None
+    def _record_completion_telemetry(
+        self,
+        job_id: str,
+        manifest: DownloadManifest,
+        job_start_mono: float,
+        last_timings: dict[str, float],
+    ) -> None:
+        """Update queue telemetry and quarantine records after download completion."""
+        downloaded_count = len(manifest.downloaded)
+        raw_total_ms = round((time.monotonic() - job_start_mono) * 1000.0, 1)
+        self._circuit_breaker.record_success()
+        if downloaded_count > 0:
+            per_track_total_ms = round(raw_total_ms / downloaded_count, 1)
+            self._update_queue_item(
+                job_id,
+                status="COMPLETED",
+                t_extract_ms=last_timings["t_extract_ms"],
+                t_download_ms=last_timings["t_download_ms"] or per_track_total_ms,
+                t_ffmpeg_ms=last_timings["t_ffmpeg_ms"],
+                total_ms=per_track_total_ms,
+                latency_state="HEALTHY",
+            )
+        else:
+            self._update_queue_item(
+                job_id,
+                status="COMPLETED",
+                t_extract_ms=0.0,
+                t_download_ms=0.0,
+                t_ffmpeg_ms=0.0,
+                total_ms=0.0,
+                latency_state="HEALTHY",
+            )
+        for failed_item in manifest.failed:
+            f_id = str(failed_item.get("id") or "")
+            f_reason = str(failed_item.get("reason") or "Track failed")
+            if f_id:
+                self._update_queue_item(
+                    job_id,
+                    video_id=f_id,
+                    status="QUARANTINE",
+                    error_category=classify_error(f_reason),
+                    error_detail=f_reason[:500],
+                    latency_state="ERROR",
+                )
 
+    def _finalize_completed_job(
+        self,
+        job_id: str,
+        manifest: DownloadManifest,
+        promoted: list[Path],
+    ) -> None:
+        """Persist completion state, downloaded IDs, playlist metadata, and emit SSE."""
+        final_snap = ProgressSnapshot(
+            job_id=job_id,
+            status="completed",
+            progress=100.0,
+            message="Download completed",
+            downloaded_count=len(manifest.downloaded),
+            skipped_count=len(manifest.skipped_archive),
+            failed_count=len(manifest.failed),
+        )
+        with self._lock:
+            current = self._jobs[job_id]
+            completed = current.transition(
+                "completed",
+                progress=final_snap,
+                manifest=manifest,
+                promoted_files=tuple(promoted),
+            )
+            self._jobs[job_id] = completed
+
+        downloaded_ids = [
+            t.track_id
+            for t in manifest.tracks
+            if t.status == "downloaded" and t.track_id
+        ] or list(manifest.downloaded)
+        if self._store is not None and downloaded_ids:
+            with self._store_lock:
+                try:
+                    self._store.record_downloaded_ids(
+                        downloaded_ids, audio_format=completed.request.audio_format
+                    )
+                except TypeError:
+                    self._store.record_downloaded_ids(downloaded_ids)
+        if completed.request.is_playlist and promoted:
+            resolved_dest = completed.request.dest_dir.resolve()
+            folders = [p.parent for p in promoted if p.parent.resolve() != resolved_dest]
+            if folders:
+                folder_name = folders[0].name
+                expected_count = max(
+                    len(completed.request.track_metadata),
+                    len(manifest.tracks),
+                    len(promoted),
+                )
+                tracks_list = (
+                    [dict(t) for t in completed.request.track_metadata]
+                    if completed.request.track_metadata
+                    else None
+                )
+                self.save_playlist_meta(
+                    folder_name=folder_name,
+                    url=completed.request.url,
+                    title=folder_name,
+                    expected_count=expected_count,
+                    tracks=tracks_list,
+                    dest_dir=str(completed.request.dest_dir),
+                )
+        self._persist_job(completed)
+
+        payload = final_snap.to_dict()
+        payload["manifest"] = manifest.to_dict()
+        payload["promoted_files"] = [str(p) for p in promoted]
+        self._event_bus.publish(job_id, "completed", payload)
+
+    def _record_job_failure(self, job_id: str, exc: Exception) -> None:
+        """Transition job to failed, persist state, and notify subscribers."""
+        err_msg = str(exc) or exc.__class__.__name__
+        fail_snap = ProgressSnapshot(
+            job_id=job_id,
+            status="failed",
+            progress=0.0,
+            message=err_msg,
+            error=err_msg,
+        )
+        failed_job: JobState | None = None
+        with self._lock:
+            current = self._jobs[job_id]
+            if current.status not in TERMINAL_STATUSES:
+                failed_job = current.transition("failed", progress=fail_snap, error=err_msg)
+                self._jobs[job_id] = failed_job
+        if failed_job is not None:
+            self._persist_job(failed_job)
+        self._event_bus.publish(job_id, "failed", fail_snap.to_dict())
+
+    def _execute_job(self, job_id: str, worker_idx: int = 0) -> None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            cancel_ev = self._cancel_events.get(job_id)
+
+        if job is None or cancel_ev is None or job.status in TERMINAL_STATUSES:
+            return
+        if cancel_ev.is_set():
+            self._mark_cancelled(job_id)
+            return
+        if not self._wait_for_circuit_breaker(job_id, worker_idx, cancel_ev):
+            return
+
+        staging_dir, archive_path = self._prepare_job_staging(job, job_id)
+        job_start_mono = time.monotonic()
+        last_timings = {"t_extract_ms": 0.0, "t_download_ms": 0.0, "t_ffmpeg_ms": 0.0}
+
+        self._set_worker_state(
+            worker_idx,
+            status="downloading",
+            job_id=job_id,
+            phase="extracting",
+            latency_state="HEALTHY",
+            latency_label="Normal",
+            last_heartbeat_at=time.time(),
+            message="Iniciando descarga",
+        )
+        self._update_queue_item(job_id, status="DOWNLOADING", latency_state="HEALTHY")
+        self._transition_and_publish(
+            job_id,
+            "downloading",
+            ProgressSnapshot(
+                job_id=job_id,
+                status="downloading",
+                progress=0.0,
+                message="Starting download",
+                last_heartbeat_at=time.time(),
+            ),
+            event_type="status",
+        )
+
+        on_progress = self._make_progress_callback(job_id, worker_idx, last_timings)
+        try:
+            manifest = self._run_download_with_retries(
+                job, job_id, worker_idx, staging_dir, archive_path, cancel_ev, on_progress
+            )
             if cancel_ev.is_set():
                 raise CancelledDownloadError("Cancelled after download")
 
@@ -663,132 +890,14 @@ class JobManager:
                     self._write_playlist_m3u(promoted, job.request.dest_dir)
             self._fs.cleanup_dir(staging_dir)
 
-            downloaded_count = len(manifest.downloaded)
-            raw_total_ms = round((time.monotonic() - job_start_mono) * 1000.0, 1)
-            self._circuit_breaker.record_success()
-            if downloaded_count > 0:
-                per_track_total_ms = round(raw_total_ms / downloaded_count, 1)
-                self._update_queue_item(
-                    job_id,
-                    status="COMPLETED",
-                    t_extract_ms=last_timings["t_extract_ms"],
-                    t_download_ms=last_timings["t_download_ms"] or per_track_total_ms,
-                    t_ffmpeg_ms=last_timings["t_ffmpeg_ms"],
-                    total_ms=per_track_total_ms,
-                    latency_state="HEALTHY",
-                )
-            else:
-                self._update_queue_item(
-                    job_id,
-                    status="COMPLETED",
-                    t_extract_ms=0.0,
-                    t_download_ms=0.0,
-                    t_ffmpeg_ms=0.0,
-                    total_ms=0.0,
-                    latency_state="HEALTHY",
-                )
-            for failed_item in manifest.failed:
-                f_id = str(failed_item.get("id") or "")
-                f_reason = str(failed_item.get("reason") or "Track failed")
-                if f_id:
-                    self._update_queue_item(
-                        job_id,
-                        video_id=f_id,
-                        status="QUARANTINE",
-                        error_category=classify_error(f_reason),
-                        error_detail=f_reason[:500],
-                        latency_state="ERROR",
-                    )
-
-            final_snap = ProgressSnapshot(
-                job_id=job_id,
-                status="completed",
-                progress=100.0,
-                message="Download completed",
-                downloaded_count=len(manifest.downloaded),
-                skipped_count=len(manifest.skipped_archive),
-                failed_count=len(manifest.failed),
-            )
-            self._fs.cleanup_dir(staging_dir)
-            with self._lock:
-                current = self._jobs[job_id]
-                completed = current.transition(
-                    "completed",
-                    progress=final_snap,
-                    manifest=manifest,
-                    promoted_files=tuple(promoted),
-                )
-                self._jobs[job_id] = completed
-
-            downloaded_ids = [
-                t.track_id
-                for t in manifest.tracks
-                if t.status == "downloaded" and t.track_id
-            ] or list(manifest.downloaded)
-            if self._store is not None and downloaded_ids:
-                with self._store_lock:
-                    try:
-                        self._store.record_downloaded_ids(
-                            downloaded_ids, audio_format=completed.request.audio_format
-                        )
-                    except TypeError:
-                        self._store.record_downloaded_ids(downloaded_ids)
-            if completed.request.is_playlist and promoted:
-                resolved_dest = completed.request.dest_dir.resolve()
-                folders = [
-                    p.parent for p in promoted if p.parent.resolve() != resolved_dest
-                ]
-                if folders:
-                    folder_name = folders[0].name
-                    expected_count = max(
-                        len(completed.request.track_metadata),
-                        len(manifest.tracks),
-                        len(promoted),
-                    )
-                    tracks_list = (
-                        [dict(t) for t in completed.request.track_metadata]
-                        if completed.request.track_metadata
-                        else None
-                    )
-                    self.save_playlist_meta(
-                        folder_name=folder_name,
-                        url=completed.request.url,
-                        title=folder_name,
-                        expected_count=expected_count,
-                        tracks=tracks_list,
-                        dest_dir=str(completed.request.dest_dir),
-                    )
-            self._persist_job(completed)
-
-            payload = final_snap.to_dict()
-            payload["manifest"] = manifest.to_dict()
-            payload["promoted_files"] = [str(p) for p in promoted]
-            self._event_bus.publish(job_id, "completed", payload)
-
+            self._record_completion_telemetry(job_id, manifest, job_start_mono, last_timings)
+            self._finalize_completed_job(job_id, manifest, promoted)
         except CancelledDownloadError:
             self._fs.cleanup_dir(staging_dir)
             self._mark_cancelled(job_id)
         except Exception as exc:
-            err_msg = str(exc) or exc.__class__.__name__
-            fail_snap = ProgressSnapshot(
-                job_id=job_id,
-                status="failed",
-                progress=0.0,
-                message=err_msg,
-                error=err_msg,
-            )
             self._fs.cleanup_dir(staging_dir)
-            failed_job: JobState | None = None
-            with self._lock:
-                current = self._jobs[job_id]
-                if current.status not in TERMINAL_STATUSES:
-                    failed_job = current.transition(
-                        "failed", progress=fail_snap, error=err_msg
-                    )
-                    self._jobs[job_id] = failed_job
-            if failed_job is not None:
-                self._persist_job(failed_job)
-            self._event_bus.publish(job_id, "failed", fail_snap.to_dict())
+            self._record_job_failure(job_id, exc)
         finally:
             self._fs.cleanup_dir(staging_dir)
 

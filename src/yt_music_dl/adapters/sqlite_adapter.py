@@ -135,6 +135,7 @@ class SqlitePersistenceAdapter:
                 else None
             ),
             "skip_duplicates": job.request.skip_duplicates,
+            "use_brave_cookies": job.request.use_brave_cookies,
         }
         progress_json = (
             json.dumps(job.progress.to_dict()) if job.progress is not None else None
@@ -353,6 +354,7 @@ class SqlitePersistenceAdapter:
             quality=str(req_data.get("quality", "192")),
             selected_tracks=selected_tracks,
             skip_duplicates=bool(req_data.get("skip_duplicates", False)),
+            use_brave_cookies=bool(req_data.get("use_brave_cookies", False)),
         )
 
         progress: ProgressSnapshot | None = None
@@ -525,6 +527,38 @@ class SqlitePersistenceAdapter:
                 f"SELECT * FROM queue_items {where} ORDER BY updated_at DESC, id ASC LIMIT ?",
                 params,
             ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_quarantined_items(self) -> list[dict[str, Any]]:
+        """Return all queue_items currently in QUARANTINE status."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM queue_items WHERE status = 'QUARANTINE' ORDER BY id ASC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def reset_quarantined_to_pending(self) -> list[dict[str, Any]]:
+        """Reset all QUARANTINE queue_items back to PENDING and return the affected rows."""
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM queue_items WHERE status = 'QUARANTINE' ORDER BY id ASC"
+            ).fetchall()
+            if not rows:
+                return []
+            conn.execute(
+                """
+                UPDATE queue_items
+                SET status = 'PENDING',
+                    error_category = NULL,
+                    error_detail = NULL,
+                    latency_state = 'HEALTHY',
+                    updated_at = ?
+                WHERE status = 'QUARANTINE'
+                """,
+                (now,),
+            )
+            conn.commit()
         return [dict(row) for row in rows]
 
     def get_telemetry_summary(self) -> dict[str, Any]:
