@@ -548,3 +548,163 @@ def test_clear_failed_jobs_removes_failed_and_cancelled_only(tmp_path: Path) -> 
         assert [j["job_id"] for j in remaining] == ["job-ok"]
     finally:
         manager.shutdown()
+
+
+def test_loudnorm_postprocessor_args_when_normalize_enabled(tmp_path: Path) -> None:
+    """build_ytdlp_options adds ffmpeg loudnorm filter when normalize=True for mp3/m4a."""
+    dest_dir = tmp_path / "music"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    for fmt in ("mp3", "m4a"):
+        req_norm = DownloadRequest(
+            url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            dest_dir=dest_dir,
+            audio_format=fmt,
+            is_playlist=False,
+            normalize=True,
+        )
+        opts_norm = build_ytdlp_options(
+            request=req_norm,
+            staging_dir=tmp_path / "staging",
+            archive_path=tmp_path / "archive.txt",
+            progress_hook=lambda _d: None,
+        )
+        assert opts_norm.get("postprocessor_args") == {"extractaudio": ["-af", "loudnorm"]}
+
+    req_plain = DownloadRequest(
+        url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        dest_dir=dest_dir,
+        audio_format="mp3",
+        is_playlist=False,
+        normalize=False,
+    )
+    opts_plain = build_ytdlp_options(
+        request=req_plain,
+        staging_dir=tmp_path / "staging",
+        archive_path=tmp_path / "archive.txt",
+        progress_hook=lambda _d: None,
+    )
+    assert "postprocessor_args" not in opts_plain
+
+
+def test_api_jobs_accepts_normalize_and_auto_saves_playlist(tmp_path: Path) -> None:
+    """POST /api/jobs propagates normalize=True and auto-persists playlists in saved_playlists."""
+    music_dir = tmp_path / "downloads"
+    music_dir.mkdir(parents=True, exist_ok=True)
+    store = SqlitePersistenceAdapter(tmp_path / "state.db")
+
+    class _PlaylistDownloader:
+        def download(
+            self,
+            request: DownloadRequest,
+            staging_dir: Path,
+            archive_path: Path,
+            on_progress: Any,
+            is_cancelled: Any,
+        ) -> DownloadManifest:
+            pl_dir = staging_dir / "Synthwave Mix"
+            pl_dir.mkdir(parents=True, exist_ok=True)
+            (pl_dir / "01 - Nightcall.mp3").write_bytes(b"ID3" + b"a" * 32)
+            return DownloadManifest(
+                downloaded=("01 - Nightcall.mp3",),
+                skipped_archive=(),
+                failed=(),
+            )
+
+    fs = _ScopedFSAdapter(music_dir)
+    manager = JobManager(
+        downloader=_PlaylistDownloader(),
+        fs=fs,
+        event_bus=InMemoryEventBus(),
+        staging_root=tmp_path / "staging",
+        store=store,
+    )
+    app = create_app(
+        job_manager=manager,
+        event_bus=InMemoryEventBus(),
+        fs=fs,
+        preflight=_FakePreflight(),
+        csrf_token="test-csrf-token",
+    )
+    app.config["TESTING"] = True
+
+    try:
+        client = app.test_client()
+        resp = client.post(
+            "/api/jobs",
+            json={
+                "url": "https://www.youtube.com/playlist?list=PLsynth123",
+                "dest_dir": str(music_dir),
+                "format": "mp3",
+                "quality": "320",
+                "normalize": True,
+                "playlist_title": "Synthwave Mix",
+            },
+            headers={"X-CSRF-Token": "test-csrf-token"},
+        )
+        assert resp.status_code == 201
+        job_id = resp.get_json()["job_id"]
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            job = manager.get_job(job_id)
+            if job and job.status in {"completed", "failed"}:
+                break
+            time.sleep(0.05)
+
+        final_job = manager.get_job(job_id)
+        assert final_job is not None
+        assert final_job.status == "completed", final_job.error
+        assert final_job.request.normalize is True
+
+        saved = store.list_playlists()
+        assert len(saved) >= 1
+        assert any(
+            pl["url"] == "https://www.youtube.com/playlist?list=PLsynth123"
+            and pl["folder_name"] == "Synthwave Mix"
+            for pl in saved
+        )
+    finally:
+        manager.shutdown()
+
+
+def test_redesign_ui_contracts_served_over_http(tmp_path: Path) -> None:
+    """Verify 2-column layout, history filtering/pagination, sync buttons, and single-row player."""
+    app, manager, _ = _build_test_app(tmp_path)
+    try:
+        client = app.test_client()
+
+        html_resp = client.get("/")
+        assert html_resp.status_code == 200
+        html = html_resp.get_data(as_text=True)
+        for expected in (
+            "normalize-audio-checkbox",
+            "Normalizar volumen (ReplayGain)",
+            "queued-playlists-list",
+            "show-more-history-btn",
+            "Mostrar más",
+            "clear-failed-history-btn",
+            "Limpiar fallidos/cancelados",
+            "library-sync-all-btn",
+            "Sincronizar todas las playlists",
+            "player-bar",
+        ):
+            assert expected in html
+
+        css_resp = client.get("/static/styles.css")
+        assert css_resp.status_code == 200
+        css = css_resp.get_data(as_text=True)
+        assert "@media (min-width: 960px)" in css
+        assert ".downloader-workspace" in css
+        assert "max-height: 185px" in css
+        assert "height: 60px" in css
+
+        js_resp = client.get("/static/app.js")
+        assert js_resp.status_code == 200
+        js = js_resp.get_data(as_text=True)
+        assert "status !== 'completed' && status !== 'failed'" in js
+        assert "20" in js
+        assert "Reproducir lista" in js
+        assert "Completar faltantes" in js
+    finally:
+        manager.shutdown()
