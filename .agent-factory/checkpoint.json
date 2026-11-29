@@ -2,17 +2,15 @@
   "project_id": "quiero-una-aplicacion-web-local-en-python-interfaz",
   "round": 1,
   "files_written": [
-    "src/yt_music_dl/validation.py",
+    "src/yt_music_dl/models.py",
     "src/yt_music_dl/adapters/ytdlp_adapter.py",
-    "src/yt_music_dl/adapters/sqlite_adapter.py",
-    "src/yt_music_dl/job_manager.py",
     "src/yt_music_dl/app.py",
     "src/yt_music_dl/templates/index.html",
-    "src/yt_music_dl/static/app.js",
-    "src/yt_music_dl/static/styles.css"
+    "src/yt_music_dl/static/styles.css",
+    "src/yt_music_dl/static/app.js"
   ],
-  "tests_passed": 176,
-  "tests_total": 176,
-  "tests_hash": "ff39a05459fec4e9875df0f6389fa915cf43ef547cbdea47ee9fd42c5dc1c490",
-  "updated_at": "2026-11-29T18:31:04.566953+00:00"
+  "tests_passed": 182,
+  "tests_total": 182,
+  "tests_hash": "8d7ef20486ccb6d0a41090902077d92280f989c4995f10679b6988b430ee13b6",
+  "updated_at": "2026-11-29T18:59:23.854655+00:00"
 }

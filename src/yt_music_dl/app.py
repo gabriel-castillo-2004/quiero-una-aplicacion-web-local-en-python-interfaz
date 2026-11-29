@@ -538,6 +538,7 @@ def create_app(
                 selected_tracks = tuple(parsed_indices)
 
         skip_duplicates = bool(payload.get("skip_duplicates", False))
+        normalize = bool(payload.get("normalize", False))
         raw_concurrency = payload.get("concurrency", 1)
         if (
             isinstance(raw_concurrency, bool)
@@ -571,6 +572,7 @@ def create_app(
             selected_tracks=selected_tracks,
             skip_duplicates=skip_duplicates,
             concurrency=raw_concurrency,
+            normalize=normalize,
             track_metadata=tuple(track_metadata),
         )
         if is_pl and hasattr(job_manager, "save_playlist_meta"):

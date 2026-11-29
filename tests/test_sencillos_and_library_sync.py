@@ -17,12 +17,13 @@ if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 from yt_music_dl.adapters.fs_adapter import LocalFileSystemAdapter
+from yt_music_dl.adapters.sqlite_adapter import SqlitePersistenceAdapter
 from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter, build_ytdlp_options
 from yt_music_dl.app import create_app
 from yt_music_dl.event_bus import InMemoryEventBus
 from yt_music_dl.job_manager import JobManager
-from yt_music_dl.models import DownloadRequest, TrackResult
-from yt_music_dl.validation import sanitize_filename
+from yt_music_dl.models import DownloadManifest, DownloadRequest, JobState, TrackResult
+from yt_music_dl.validation import clean_track_title, sanitize_filename
 
 
 class _FakePreflight:
@@ -238,5 +239,312 @@ def test_library_detects_missing_playlist_tracks(tmp_path: Path) -> None:
             and "missing" in pl
             for pl in playlists
         )
+    finally:
+        manager.shutdown()
+
+
+def test_clean_track_title_strips_noise_tags() -> None:
+    """clean_track_title removes (Official Video), (Audio), [Lyrics], (Letra), [HD], etc."""
+    assert clean_track_title("Artist - Song (Official Video) [HD]") == "Artist - Song"
+    assert clean_track_title("Track (Official Music Video) [4K]") == "Track"
+    assert clean_track_title("Mi Cancion (Audio) [Lyrics]") == "Mi Cancion"
+    assert clean_track_title("Balada (Letra)") == "Balada"
+
+
+def test_sqlite_saved_playlists_persistence_and_upsert(tmp_path: Path) -> None:
+    """Saved playlists persist across adapter restarts and upsert cleanly by folder_name."""
+    db_path = tmp_path / "state.db"
+    store1 = SqlitePersistenceAdapter(db_path)
+    store1.save_playlist(
+        folder_name="Roadtrip Mix",
+        url="https://www.youtube.com/playlist?list=PLroad123",
+        title="Roadtrip Mix",
+        thumbnail_url="https://i.ytimg.com/vi/abc/default.jpg",
+        expected_count=5,
+        tracks=[{"index": 1, "title": "Track One"}],
+        dest_dir=str(tmp_path / "music"),
+    )
+
+    store2 = SqlitePersistenceAdapter(db_path)
+    saved = store2.get_playlist("Roadtrip Mix")
+    assert saved is not None
+    assert saved["url"] == "https://www.youtube.com/playlist?list=PLroad123"
+    assert saved["expected_count"] == 5
+    assert len(saved["tracks"]) == 1
+
+    store2.save_playlist(
+        folder_name="Roadtrip Mix",
+        url="https://www.youtube.com/playlist?list=PLroad123",
+        title="Roadtrip Mix",
+        expected_count=8,
+    )
+    all_saved = store2.list_playlists()
+    assert len(all_saved) == 1
+    assert all_saved[0]["expected_count"] == 8
+
+
+def test_sync_playlist_queues_only_missing_tracks(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """POST /api/library/sync-playlist inspects saved URL and queues only missing track indices."""
+    music_dir = tmp_path / "downloads"
+    pl_dir = music_dir / "Roadtrip Mix"
+    pl_dir.mkdir(parents=True, exist_ok=True)
+    (pl_dir / "01 - Track One.mp3").write_bytes(b"ID3" + b"a" * 32)
+
+    recorded_requests: list[DownloadRequest] = []
+
+    class _SyncDownloader:
+        def download(
+            self,
+            request: DownloadRequest,
+            staging_dir: Path,
+            archive_path: Path,
+            on_progress: Any,
+            is_cancelled: Any,
+        ) -> DownloadManifest:
+            recorded_requests.append(request)
+            return DownloadManifest(downloaded=("02 - Track Two.mp3",), skipped=(), failed=())
+
+    store = SqlitePersistenceAdapter(tmp_path / "state.db")
+    fs = _ScopedFSAdapter(music_dir)
+    manager = JobManager(
+        downloader=_SyncDownloader(),
+        fs=fs,
+        event_bus=InMemoryEventBus(),
+        staging_root=tmp_path / "staging",
+        store=store,
+    )
+    manager.save_playlist_meta(
+        folder_name="Roadtrip Mix",
+        url="https://www.youtube.com/playlist?list=PLroad123",
+        title="Roadtrip Mix",
+        expected_count=3,
+        dest_dir=str(music_dir),
+    )
+    app = create_app(
+        job_manager=manager,
+        event_bus=InMemoryEventBus(),
+        fs=fs,
+        preflight=_FakePreflight(),
+        csrf_token="test-csrf-token",
+    )
+    app.config["TESTING"] = True
+
+    monkeypatch.setattr(
+        YtDlpAdapter,
+        "preview",
+        lambda self, url, refresh=False: {
+            "title": "Roadtrip Mix",
+            "is_playlist": True,
+            "tracks": [
+                {"index": 1, "title": "Track One (Official Video)"},
+                {"index": 2, "title": "Track Two"},
+                {"index": 3, "title": "Track Three"},
+            ],
+        },
+    )
+
+    try:
+        client = app.test_client()
+        resp = client.post(
+            "/api/library/sync-playlist",
+            json={"folder": "Roadtrip Mix", "dest_dir": str(music_dir)},
+            headers={"X-CSRF-Token": "test-csrf-token"},
+        )
+        assert resp.status_code == 201
+        data = resp.get_json()
+        assert data["status"] == "queued"
+        assert data["missing_count"] == 2
+        job = manager.get_job(data["job_id"])
+        assert job is not None
+        assert job.request.selected_tracks == (2, 3)
+    finally:
+        manager.shutdown()
+
+
+def test_sync_playlist_up_to_date_when_all_tracks_exist(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """POST /api/library/sync-playlist returns up_to_date without queueing when complete."""
+    music_dir = tmp_path / "downloads"
+    pl_dir = music_dir / "Complete Mix"
+    pl_dir.mkdir(parents=True, exist_ok=True)
+    (pl_dir / "01 - Alpha.mp3").write_bytes(b"ID3" + b"a" * 32)
+    (pl_dir / "02 - Beta.mp3").write_bytes(b"ID3" + b"b" * 32)
+
+    store = SqlitePersistenceAdapter(tmp_path / "state.db")
+    fs = _ScopedFSAdapter(music_dir)
+    manager = JobManager(
+        downloader=YtDlpAdapter(),
+        fs=fs,
+        event_bus=InMemoryEventBus(),
+        staging_root=tmp_path / "staging",
+        store=store,
+    )
+    manager.save_playlist_meta(
+        folder_name="Complete Mix",
+        url="https://www.youtube.com/playlist?list=PLcomplete",
+        title="Complete Mix",
+        expected_count=2,
+        dest_dir=str(music_dir),
+    )
+    app = create_app(
+        job_manager=manager,
+        event_bus=InMemoryEventBus(),
+        fs=fs,
+        preflight=_FakePreflight(),
+        csrf_token="test-csrf-token",
+    )
+    app.config["TESTING"] = True
+
+    monkeypatch.setattr(
+        YtDlpAdapter,
+        "preview",
+        lambda self, url, refresh=False: {
+            "title": "Complete Mix",
+            "is_playlist": True,
+            "tracks": [
+                {"index": 1, "title": "Alpha"},
+                {"index": 2, "title": "Beta"},
+            ],
+        },
+    )
+
+    try:
+        client = app.test_client()
+        resp = client.post(
+            "/api/library/sync-playlist",
+            json={"folder": "Complete Mix", "dest_dir": str(music_dir)},
+            headers={"X-CSRF-Token": "test-csrf-token"},
+        )
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["status"] == "up_to_date"
+        assert data["missing_count"] == 0
+    finally:
+        manager.shutdown()
+
+
+def test_sync_all_playlists_queues_missing_and_reports_up_to_date(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """POST /api/library/sync-all syncs all saved playlists and separates queued vs up_to_date."""
+    music_dir = tmp_path / "downloads"
+    (music_dir / "Full List").mkdir(parents=True, exist_ok=True)
+    (music_dir / "Full List" / "01 - One.mp3").write_bytes(b"ID3" + b"a" * 32)
+    (music_dir / "Partial List").mkdir(parents=True, exist_ok=True)
+    (music_dir / "Partial List" / "01 - First.mp3").write_bytes(b"ID3" + b"a" * 32)
+
+    store = SqlitePersistenceAdapter(tmp_path / "state.db")
+    fs = _ScopedFSAdapter(music_dir)
+    manager = JobManager(
+        downloader=YtDlpAdapter(),
+        fs=fs,
+        event_bus=InMemoryEventBus(),
+        staging_root=tmp_path / "staging",
+        store=store,
+    )
+    manager.save_playlist_meta(
+        folder_name="Full List",
+        url="https://www.youtube.com/playlist?list=PLfull",
+        title="Full List",
+        dest_dir=str(music_dir),
+    )
+    manager.save_playlist_meta(
+        folder_name="Partial List",
+        url="https://www.youtube.com/playlist?list=PLpartial",
+        title="Partial List",
+        dest_dir=str(music_dir),
+    )
+    app = create_app(
+        job_manager=manager,
+        event_bus=InMemoryEventBus(),
+        fs=fs,
+        preflight=_FakePreflight(),
+        csrf_token="test-csrf-token",
+    )
+    app.config["TESTING"] = True
+
+    def fake_preview(self: Any, url: str, refresh: bool = False) -> dict[str, Any]:
+        if "PLfull" in url:
+            return {
+                "title": "Full List",
+                "is_playlist": True,
+                "tracks": [{"index": 1, "title": "One"}],
+            }
+        return {
+            "title": "Partial List",
+            "is_playlist": True,
+            "tracks": [
+                {"index": 1, "title": "First"},
+                {"index": 2, "title": "Second"},
+            ],
+        }
+
+    monkeypatch.setattr(YtDlpAdapter, "preview", fake_preview)
+
+    try:
+        client = app.test_client()
+        resp = client.post(
+            "/api/library/sync-all",
+            json={"dest_dir": str(music_dir)},
+            headers={"X-CSRF-Token": "test-csrf-token"},
+        )
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert "Full List" in data["up_to_date"]
+        assert len(data["queued_jobs"]) == 1
+        assert data["queued_jobs"][0]["folder"] == "Partial List"
+        assert data["queued_jobs"][0]["missing_count"] == 1
+    finally:
+        manager.shutdown()
+
+
+def test_clear_failed_jobs_removes_failed_and_cancelled_only(tmp_path: Path) -> None:
+    """POST /api/jobs/clear-failed removes failed/cancelled jobs while keeping completed ones."""
+    music_dir = tmp_path / "downloads"
+    music_dir.mkdir(parents=True, exist_ok=True)
+    store = SqlitePersistenceAdapter(tmp_path / "state.db")
+
+    req = DownloadRequest(
+        url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        dest_dir=music_dir,
+        audio_format="mp3",
+        is_playlist=False,
+    )
+    store.save_job(JobState(job_id="job-ok", request=req, status="completed"))
+    store.save_job(JobState(job_id="job-err", request=req, status="failed", error="boom"))
+    store.save_job(JobState(job_id="job-can", request=req, status="cancelled"))
+
+    fs = _ScopedFSAdapter(music_dir)
+    manager = JobManager(
+        downloader=YtDlpAdapter(),
+        fs=fs,
+        event_bus=InMemoryEventBus(),
+        staging_root=tmp_path / "staging",
+        store=store,
+    )
+    app = create_app(
+        job_manager=manager,
+        event_bus=InMemoryEventBus(),
+        fs=fs,
+        preflight=_FakePreflight(),
+        csrf_token="test-csrf-token",
+    )
+    app.config["TESTING"] = True
+
+    try:
+        client = app.test_client()
+        resp = client.post(
+            "/api/jobs/clear-failed",
+            json={},
+            headers={"X-CSRF-Token": "test-csrf-token"},
+        )
+        assert resp.status_code == 200
+        assert resp.get_json()["cleared"] == 2
+
+        remaining = client.get("/api/jobs").get_json()["jobs"]
+        assert [j["job_id"] for j in remaining] == ["job-ok"]
     finally:
         manager.shutdown()
