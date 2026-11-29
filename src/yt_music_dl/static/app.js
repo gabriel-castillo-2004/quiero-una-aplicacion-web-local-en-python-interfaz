@@ -1648,6 +1648,33 @@ async function submitDownloadJob(requestPayload, { monitor = true } = {}) {
       thumbnail_url: requestPayload.thumbnail_url || (monitor && currentJobMeta && currentJobMeta.thumbnail_url) || '',
       status: data.status || 'pending',
     });
+    if (requestPayload.playlist_title) {
+      const plName = String(requestPayload.playlist_title).trim();
+      const existingIdx = libraryPlaylists.findIndex(
+        (p) => p && (p.name === plName || p.folder === plName || (p.url && p.url === requestPayload.url))
+      );
+      if (existingIdx >= 0) {
+        const existing = libraryPlaylists[existingIdx];
+        if (totalTrackCount > 0 && Number(existing.expected_count || 0) < totalTrackCount) {
+          existing.expected_count = totalTrackCount;
+        }
+        if (requestPayload.thumbnail_url && !existing.thumbnail_url) {
+          existing.thumbnail_url = requestPayload.thumbnail_url;
+        }
+      } else {
+        libraryPlaylists.unshift({
+          name: plName,
+          folder: plName,
+          downloaded_count: 0,
+          expected_count: totalTrackCount,
+          missing_count: totalTrackCount,
+          url: requestPayload.url,
+          thumbnail_url: requestPayload.thumbnail_url || '',
+          tracks: [],
+        });
+      }
+      renderLibraryPlaylists();
+    }
     if (monitor) {
       startMonitoring(data.job_id);
     }
