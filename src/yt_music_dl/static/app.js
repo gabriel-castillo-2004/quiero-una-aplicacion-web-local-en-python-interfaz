@@ -69,6 +69,8 @@ const downloaderPanel = document.getElementById('downloader-panel');
 const historyCard = document.getElementById('history-card');
 const telemetryCard = document.getElementById('telemetry-card');
 const libraryQueueSection = document.getElementById('library-queue-section');
+const libraryQueueSummary = document.getElementById('library-queue-summary');
+const libraryQueueToggleBtn = document.getElementById('library-queue-toggle-btn');
 const libraryQueueList = document.getElementById('library-queue-list');
 const copyTelemetryReportBtn = document.getElementById('copy-telemetry-report-btn');
 const telemetryRefreshBtn = document.getElementById('telemetry-refresh-btn');
@@ -1370,7 +1372,7 @@ function applySnapshot(data) {
   progressCard.classList.add('visible');
   const activeFormat = (currentJobMeta && currentJobMeta.requestPayload && currentJobMeta.requestPayload.format) || parseFormatQuality().format;
   updateProcessingEngineBadge(activeFormat);
-  const status = data.status || 'pending';
+  const status = String(data.status || 'pending').toLowerCase();
   jobStatus.textContent = status;
   jobStatus.className = `badge ${status}`;
   if (trackLatencyBadge) {
@@ -1649,6 +1651,7 @@ async function submitDownloadJob(requestPayload, { monitor = true } = {}) {
     if (monitor) {
       startMonitoring(data.job_id);
     }
+    loadLibrary();
     return true;
   } catch (_) {
     setButtonLoading(submitBtn, false);
@@ -2015,6 +2018,17 @@ async function loadLibrary() {
   } catch (_) {}
 }
 
+let libraryQueueExpanded = false;
+
+if (libraryQueueToggleBtn) {
+  libraryQueueToggleBtn.addEventListener('click', () => {
+    libraryQueueExpanded = !libraryQueueExpanded;
+    if (libraryQueueList) libraryQueueList.hidden = !libraryQueueExpanded;
+    libraryQueueToggleBtn.textContent = libraryQueueExpanded ? 'Ocultar' : 'Mostrar';
+    libraryQueueToggleBtn.setAttribute('aria-expanded', String(libraryQueueExpanded));
+  });
+}
+
 function renderLibraryQueue(queueItems) {
   if (!libraryQueueSection || !libraryQueueList) return;
   const active = queueItems.filter((item) => item && item.status !== 'COMPLETED');
@@ -2024,6 +2038,16 @@ function renderLibraryQueue(queueItems) {
     return;
   }
   libraryQueueSection.hidden = false;
+  if (libraryQueueSummary) {
+    const count = active.length;
+    libraryQueueSummary.textContent =
+      count === 1 ? '1 pista pendiente en cola' : `${count} pistas pendientes en cola`;
+  }
+  libraryQueueList.hidden = !libraryQueueExpanded;
+  if (libraryQueueToggleBtn) {
+    libraryQueueToggleBtn.textContent = libraryQueueExpanded ? 'Ocultar' : 'Mostrar';
+    libraryQueueToggleBtn.setAttribute('aria-expanded', String(libraryQueueExpanded));
+  }
   for (const item of active.slice(0, 40)) {
     const li = document.createElement('li');
     li.className = 'library-queue-item';
@@ -2051,10 +2075,15 @@ function formatBytesGB(bytes) {
 function updateEngineHealthPill(telemetry) {
   if (!engineHealthPill || !telemetry) return;
   const eh = telemetry.engine_health || {};
+  const cb = telemetry.circuit_breaker || {};
   const state = String(eh.state || 'HEALTHY').toUpperCase();
   let cls = 'is-healthy';
   let label = eh.label || 'Normal';
-  if (state === 'SLOW') {
+  if (state === 'COOLDOWN' || cb.state === 'OPEN') {
+    cls = 'is-slow';
+    const rem = Math.max(0, Math.round(Number(cb.cooldown_remaining_s || cb.cooldown_seconds || 0)));
+    label = eh.label || `Enfriamiento YouTube · ${rem}s`;
+  } else if (state === 'SLOW') {
     cls = 'is-slow';
     label = eh.label || 'Lento / Throttling';
   } else if (state === 'STALLED' || state === 'ERROR') {

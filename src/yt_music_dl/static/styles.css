@@ -1483,6 +1483,20 @@ a.btn-secondary.btn-xs {
 .library-queue-section {
   margin-bottom: 1rem;
 }
+.library-queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 0.45rem;
+}
+[hidden] {
+  display: none !important;
+}
 .library-queue-item {
   display: flex;
   align-items: center;

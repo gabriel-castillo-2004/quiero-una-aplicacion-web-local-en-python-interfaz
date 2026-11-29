@@ -381,6 +381,24 @@ def create_app(
             folder_key = str(it.get("folder") or "")
             grouped.setdefault(folder_key, []).append(it)
 
+        if not fmt:
+            lib_dir_str = str(library_dir)
+            for folder_key, pl in saved_by_folder.items():
+                if folder_key in grouped:
+                    continue
+                pl_dest = str(pl.get("dest_dir") or "").strip()
+                if pl_dest:
+                    try:
+                        if str(fs.resolve_dir(pl_dest)) != lib_dir_str:
+                            continue
+                    except Exception:
+                        if pl_dest != lib_dir_str:
+                            continue
+                pl_title = str(pl.get("title") or folder_key)
+                if query and query not in folder_key.lower() and query not in pl_title.lower():
+                    continue
+                grouped[folder_key] = []
+
         playlists_out: list[dict[str, Any]] = []
         for folder_key, folder_tracks in sorted(grouped.items(), key=lambda kv: kv[0].lower()):
             display_name = folder_key or "Raíz"

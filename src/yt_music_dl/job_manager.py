@@ -299,9 +299,11 @@ class JobManager:
 
         health_state = "HEALTHY"
         health_label = "Saludable"
-        if cb["state"] == "OPEN" or any(
-            w.get("latency_state") in {"STALLED", "ERROR"} for w in workers
-        ):
+        if cb["state"] == "OPEN":
+            rem_s = max(0, int(round(float(cb.get("cooldown_remaining_s") or cb.get("cooldown_seconds") or 0))))
+            health_state = "COOLDOWN"
+            health_label = f"Enfriamiento YouTube · {rem_s}s"
+        elif any(w.get("latency_state") in {"STALLED", "ERROR"} for w in workers):
             health_state = "STALLED"
             health_label = "Atascado · Reintentando"
         elif any(w.get("latency_state") == "SLOW" for w in workers):

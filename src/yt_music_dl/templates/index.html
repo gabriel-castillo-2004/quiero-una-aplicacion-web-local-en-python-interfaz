@@ -263,8 +263,11 @@
         </div>
       </div>
       <div id="library-queue-section" class="library-queue-section" hidden>
-        <h3 class="sub">Cola persistida / En proceso</h3>
-        <ul id="library-queue-list" class="library-queue-list"></ul>
+        <div class="library-queue-header">
+          <span id="library-queue-summary" class="sub">0 pistas pendientes en cola</span>
+          <button id="library-queue-toggle-btn" type="button" class="btn-secondary btn-xs" aria-expanded="false">Mostrar</button>
+        </div>
+        <ul id="library-queue-list" class="library-queue-list" hidden></ul>
       </div>
       <div id="library-playlists-grid" class="library-playlists-grid"></div>
       <div class="library-filters">

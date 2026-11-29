@@ -578,9 +578,6 @@ class SqlitePersistenceAdapter:
         tracks_per_min = 0.0
         if completed_count > 0 and avg_track_ms > 0:
             tracks_per_min = round(60000.0 / avg_track_ms, 2)
-        elif completed_count > 0 and agg and agg["first_ts"] and agg["last_ts"]:
-            span_min = max((float(agg["last_ts"]) - float(agg["first_ts"])) / 60.0, 1.0 / 60.0)
-            tracks_per_min = round(completed_count / span_min, 2)
 
         failure_causes = [
             {
