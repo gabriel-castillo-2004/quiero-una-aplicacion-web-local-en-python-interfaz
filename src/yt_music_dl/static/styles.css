@@ -1385,3 +1385,110 @@ a.btn-secondary.btn-xs {
   border-color: rgba(245, 158, 11, 0.45);
   background: rgba(245, 158, 11, 0.14);
 }
+
+/* Observability, Traffic Light & Telemetry */
+.engine-health-pill.is-healthy .status-dot,
+.badge-latency.is-healthy {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.4);
+}
+.engine-health-pill.is-healthy .status-dot {
+  background: #10b981;
+}
+.engine-health-pill.is-slow,
+.badge-latency.is-slow {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+.engine-health-pill.is-slow .status-dot {
+  background: #f59e0b;
+}
+.engine-health-pill.is-stalled,
+.engine-health-pill.is-error,
+.badge-latency.is-stalled,
+.badge-latency.is-error {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+.engine-health-pill.is-stalled .status-dot,
+.engine-health-pill.is-error .status-dot {
+  background: #ef4444;
+}
+.engine-health-metrics {
+  font-size: 0.76rem;
+  opacity: 0.85;
+  margin-left: 0.25rem;
+}
+.telemetry-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+.kpi-card {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.25rem;
+}
+.kpi-label {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.kpi-value {
+  font-size: 1.05rem;
+}
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.telemetry-panel {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.85rem;
+}
+.telemetry-panel h3 {
+  margin: 0 0 0.6rem;
+  font-size: 0.92rem;
+}
+.telemetry-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.telemetry-table th,
+.telemetry-table td {
+  text-align: left;
+  padding: 0.4rem 0.35rem;
+  border-bottom: 1px solid var(--border);
+}
+.env-diag-list,
+.worker-live-log,
+.library-queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+  font-size: 0.84rem;
+}
+.library-queue-section {
+  margin-bottom: 1rem;
+}
+.library-queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 8px;
+}

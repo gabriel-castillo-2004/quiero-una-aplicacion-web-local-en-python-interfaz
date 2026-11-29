@@ -29,6 +29,40 @@ class FatalDownloadError(RuntimeError):
     """Raised on unrecoverable network, ffmpeg, or permission errors."""
 
 
+class StalledDownloadError(RuntimeError):
+    """Raised when no real byte/ffmpeg heartbeat advance occurs within the watchdog window."""
+
+
+def classify_error(msg: str | None) -> str:
+    """Classify an error message into a canonical quarantine category."""
+    lower = (msg or "").lower()
+    if "429" in lower or "too many requests" in lower or "rate limit" in lower or "throttl" in lower:
+        return "HTTP_429"
+    if "stalled" in lower or "atascado" in lower or "heartbeat" in lower:
+        return "STALLED_HEARTBEAT"
+    if "ffmpeg" in lower or "ffprobe" in lower or "postprocess" in lower or "codec" in lower:
+        return "FFMPEG_ERROR"
+    return "UNAVAILABLE_VIDEO"
+
+
+def compute_latency_state(
+    *,
+    phase_elapsed_s: float,
+    heartbeat_idle_s: float,
+    speed_bps: float | None = None,
+) -> tuple[str, str]:
+    """Return (latency_state, latency_label) for the traffic light indicator."""
+    if heartbeat_idle_s > 20.0:
+        return "STALLED", "Atascado · Reintentando"
+    if (
+        (12.0 <= phase_elapsed_s <= 35.0)
+        or phase_elapsed_s > 35.0
+        or (speed_bps is not None and 0.0 < speed_bps < 80.0 * 1024.0)
+    ):
+        return "SLOW", "Lento / Throttling"
+    return "HEALTHY", "Normal"
+
+
 _FATAL_ERROR_MARKERS = (
     "ffmpeg",
     "ffprobe",
@@ -298,14 +332,31 @@ class YtDlpAdapter:
         backoff_base: float = 1.0,
         preview_cache_ttl: float = 300.0,
         preview_cache_max_entries: int = 128,
+        watchdog_timeout_s: float = 20.0,
     ) -> None:
         self._ydl_factory = ydl_factory or _default_ydl_factory
         self._max_retries = max(0, int(max_retries))
         self._backoff_base = max(0.01, float(backoff_base))
         self._preview_cache_ttl = max(0.0, float(preview_cache_ttl))
         self._preview_cache_max_entries = max(0, int(preview_cache_max_entries))
+        self._watchdog_timeout_s = max(0.0, float(watchdog_timeout_s))
         self._preview_cache_lock = threading.Lock()
         self._preview_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+        self._cover_cache_lock = threading.Lock()
+        self._cover_cache: OrderedDict[str, str] = OrderedDict()
+
+    def _cache_cover_key(self, thumb_url: str | None, album: str | None = None) -> str | None:
+        key = (album or "").strip() or (thumb_url or "").strip()
+        if not key or not thumb_url:
+            return thumb_url
+        with self._cover_cache_lock:
+            if key in self._cover_cache:
+                self._cover_cache.move_to_end(key)
+                return self._cover_cache[key]
+            self._cover_cache[key] = thumb_url
+            if len(self._cover_cache) > 256:
+                self._cover_cache.popitem(last=False)
+            return thumb_url
 
     def download(
         self,
@@ -321,22 +372,68 @@ class YtDlpAdapter:
         tracks: list[TrackResult] = []
         seen_archive_before = self._read_archive_ids(archive_path)
 
+        extract_start_mono = time.monotonic()
+        phase_start_mono = extract_start_mono
+        current_phase = "extracting"
+        last_heartbeat_mono = extract_start_mono
+        last_heartbeat_epoch = time.time()
+        last_bytes = -1
+        last_out_time_ms = -1
+        t_extract_ms = 0.0
+        t_download_ms = 0.0
+        t_ffmpeg_ms = 0.0
+        stalled_flag = threading.Event()
+        stop_watchdog = threading.Event()
+
+        def _touch_heartbeat() -> None:
+            nonlocal last_heartbeat_mono, last_heartbeat_epoch
+            last_heartbeat_mono = time.monotonic()
+            last_heartbeat_epoch = time.time()
+
         def progress_hook(data: dict[str, Any]) -> None:
+            nonlocal current_phase, phase_start_mono, last_bytes, last_out_time_ms
+            nonlocal t_extract_ms, t_download_ms
             if is_cancelled():
                 raise CancelledDownloadError("Download cancelled by user.")
+            if stalled_flag.is_set():
+                raise StalledDownloadError("Stalled heartbeat (>20s sin avance)")
 
+            now_mono = time.monotonic()
             status = data.get("status")
             info = data.get("info_dict") or {}
             raw_title = info.get("title") or data.get("filename") or "Track"
             title = clean_track_title(str(raw_title)) or str(raw_title)
-            thumb = info.get("thumbnail")
+            thumb = self._cache_cover_key(info.get("thumbnail"), info.get("album"))
             pl_index = info.get("playlist_index")
             pl_count = info.get("n_entries") or info.get("playlist_count")
             pl_prefix = f"Canción {pl_index} de {pl_count} • " if pl_index and pl_count else ""
 
             if status == "downloading":
+                if current_phase == "extracting":
+                    t_extract_ms += (now_mono - phase_start_mono) * 1000.0
+                    current_phase = "downloading"
+                    phase_start_mono = now_mono
+                    _touch_heartbeat()
+
                 total = data.get("total_bytes") or data.get("total_bytes_estimate") or 0
-                downloaded_bytes = data.get("downloaded_bytes") or 0
+                downloaded_bytes = int(data.get("downloaded_bytes") or 0)
+                out_time_ms = int(data.get("out_time_ms") or 0)
+                speed_raw = data.get("speed")
+                speed_bps = float(speed_raw) if isinstance(speed_raw, (int, float)) else None
+
+                if downloaded_bytes > last_bytes or out_time_ms > last_out_time_ms:
+                    last_bytes = max(last_bytes, downloaded_bytes)
+                    last_out_time_ms = max(last_out_time_ms, out_time_ms)
+                    _touch_heartbeat()
+
+                phase_elapsed = now_mono - phase_start_mono
+                idle_s = now_mono - last_heartbeat_mono
+                lat_state, lat_label = compute_latency_state(
+                    phase_elapsed_s=phase_elapsed,
+                    heartbeat_idle_s=idle_s,
+                    speed_bps=speed_bps,
+                )
+
                 pct = (downloaded_bytes / total * 100.0) if total > 0 else 0.0
                 on_progress(
                     ProgressSnapshot(
@@ -346,9 +443,22 @@ class YtDlpAdapter:
                         current_track=str(title),
                         thumbnail_url=thumb,
                         message=f"{pl_prefix}Descargando {title}",
+                        latency_state=lat_state,
+                        latency_label=lat_label,
+                        speed_bps=speed_bps,
+                        last_heartbeat_at=last_heartbeat_epoch,
+                        phase="downloading",
+                        t_extract_ms=round(t_extract_ms, 1),
+                        t_download_ms=round(t_download_ms + phase_elapsed * 1000.0, 1),
+                        t_ffmpeg_ms=round(t_ffmpeg_ms, 1),
                     )
                 )
             elif status == "finished":
+                if current_phase == "downloading":
+                    t_download_ms += (now_mono - phase_start_mono) * 1000.0
+                current_phase = "postprocessing"
+                phase_start_mono = now_mono
+                _touch_heartbeat()
                 on_progress(
                     ProgressSnapshot(
                         job_id="",
@@ -357,10 +467,39 @@ class YtDlpAdapter:
                         current_track=str(title),
                         thumbnail_url=thumb,
                         message=f"{pl_prefix}Procesando audio: {title}",
+                        latency_state="HEALTHY",
+                        latency_label="Normal",
+                        last_heartbeat_at=last_heartbeat_epoch,
+                        phase="postprocessing",
+                        t_extract_ms=round(t_extract_ms, 1),
+                        t_download_ms=round(t_download_ms, 1),
+                        t_ffmpeg_ms=round(t_ffmpeg_ms, 1),
                     )
                 )
             elif status == "error":
                 raise FatalDownloadError(str(data.get("error") or "Download error"))
+
+        def postprocessor_hook(data: dict[str, Any]) -> None:
+            nonlocal t_ffmpeg_ms, last_out_time_ms, phase_start_mono, current_phase
+            if is_cancelled():
+                raise CancelledDownloadError("Download cancelled by user.")
+            if stalled_flag.is_set():
+                raise StalledDownloadError("Stalled heartbeat (>20s sin avance)")
+
+            now_mono = time.monotonic()
+            pp_status = data.get("status")
+            out_time_ms = int(data.get("out_time_ms") or 0)
+            if pp_status == "started":
+                current_phase = "postprocessing"
+                phase_start_mono = now_mono
+                _touch_heartbeat()
+            elif pp_status == "processing":
+                if out_time_ms > last_out_time_ms or out_time_ms == 0:
+                    last_out_time_ms = max(last_out_time_ms, out_time_ms)
+                    _touch_heartbeat()
+            elif pp_status == "finished":
+                t_ffmpeg_ms += (now_mono - phase_start_mono) * 1000.0
+                _touch_heartbeat()
 
         capture_logger = _YtdlpCaptureLogger()
         opts = build_ytdlp_options(
@@ -370,7 +509,38 @@ class YtDlpAdapter:
             progress_hook=progress_hook,
             logger=capture_logger,
         )
+        opts["postprocessor_hooks"] = [postprocessor_hook]
         target_url = normalize_youtube_url(request.url)
+
+        def _watchdog_loop() -> None:
+            if self._watchdog_timeout_s <= 0:
+                return
+            poll_s = min(1.0, max(0.05, self._watchdog_timeout_s / 4.0))
+            while not stop_watchdog.wait(timeout=poll_s) and not is_cancelled():
+                idle_s = time.monotonic() - last_heartbeat_mono
+                if idle_s > self._watchdog_timeout_s:
+                    stalled_flag.set()
+                    on_progress(
+                        ProgressSnapshot(
+                            job_id="",
+                            status="downloading",
+                            progress=0.0,
+                            message="Atascado · Reintentando",
+                            latency_state="STALLED",
+                            latency_label="Atascado · Reintentando",
+                            last_heartbeat_at=last_heartbeat_epoch,
+                            phase=current_phase,
+                        )
+                    )
+                    break
+
+        watchdog_thread = threading.Thread(
+            target=_watchdog_loop,
+            name="yt-music-dl-heartbeat-watchdog",
+            daemon=True,
+        )
+        if self._watchdog_timeout_s > 0:
+            watchdog_thread.start()
 
         metadata_by_index: dict[int, dict[str, Any]] = {}
         metadata_by_pos: dict[int, dict[str, Any]] = {}
@@ -385,53 +555,68 @@ class YtDlpAdapter:
         current_opts = dict(opts)
         used_fallback_client = False
         attempt = 0
-        while True:
-            if is_cancelled():
-                raise CancelledDownloadError("Download cancelled by user.")
-            try:
-                with self._ydl_factory(current_opts) as ydl:
-                    info = ydl.extract_info(target_url, download=True)
+        try:
+            while True:
+                if is_cancelled():
+                    raise CancelledDownloadError("Download cancelled by user.")
+                if stalled_flag.is_set():
+                    stalled_flag.clear()
+                    _touch_heartbeat()
+                try:
+                    with self._ydl_factory(current_opts) as ydl:
+                        info = ydl.extract_info(target_url, download=True)
+                    if stalled_flag.is_set():
+                        raise StalledDownloadError("Stalled heartbeat (>20s sin avance)")
 
-                entries_check = info.get("entries") if isinstance(info, dict) else None
-                if (
-                    entries_check is not None
-                    and any(e is None for e in entries_check)
-                    and capture_logger.has_bot_or_403_error()
-                    and not used_fallback_client
-                ):
-                    used_fallback_client = True
-                    capture_logger.reset()
-                    current_opts = {
-                        **opts,
-                        "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
-                    }
-                    continue
-                break
-            except CancelledDownloadError:
-                raise
-            except Exception as exc:
-                msg = str(exc)
-                if _is_bot_or_403_error(msg) and not used_fallback_client:
-                    used_fallback_client = True
-                    capture_logger.reset()
-                    current_opts = {
-                        **opts,
-                        "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
-                    }
-                    continue
-                if _is_transient_error(msg) and attempt < self._max_retries:
-                    delay = self._backoff_base * (2 ** attempt)
-                    attempt += 1
-                    time.sleep(delay)
-                    if is_cancelled():
-                        raise CancelledDownloadError("Download cancelled by user.")
-                    continue
-                lower = msg.lower()
-                if any(marker in lower for marker in _FATAL_ERROR_MARKERS) or not request.is_playlist:
-                    raise FatalDownloadError(msg) from exc
-                failed.append({"id": "playlist", "reason": _clean_ytdlp_error_line(msg) or msg})
-                info = None
-                break
+                    entries_check = info.get("entries") if isinstance(info, dict) else None
+                    if (
+                        entries_check is not None
+                        and any(e is None for e in entries_check)
+                        and capture_logger.has_bot_or_403_error()
+                        and not used_fallback_client
+                    ):
+                        used_fallback_client = True
+                        capture_logger.reset()
+                        current_opts = {
+                            **opts,
+                            "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
+                        }
+                        continue
+                    break
+                except CancelledDownloadError:
+                    raise
+                except StalledDownloadError as exc:
+                    if attempt < self._max_retries:
+                        attempt += 1
+                        stalled_flag.clear()
+                        _touch_heartbeat()
+                        continue
+                    raise FatalDownloadError(str(exc)) from exc
+                except Exception as exc:
+                    msg = str(exc)
+                    if _is_bot_or_403_error(msg) and not used_fallback_client:
+                        used_fallback_client = True
+                        capture_logger.reset()
+                        current_opts = {
+                            **opts,
+                            "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
+                        }
+                        continue
+                    if _is_transient_error(msg) and attempt < self._max_retries:
+                        delay = self._backoff_base * (2 ** attempt)
+                        attempt += 1
+                        time.sleep(delay)
+                        if is_cancelled():
+                            raise CancelledDownloadError("Download cancelled by user.")
+                        continue
+                    lower = msg.lower()
+                    if any(marker in lower for marker in _FATAL_ERROR_MARKERS) or not request.is_playlist:
+                        raise FatalDownloadError(msg) from exc
+                    failed.append({"id": "playlist", "reason": _clean_ytdlp_error_line(msg) or msg})
+                    info = None
+                    break
+        finally:
+            stop_watchdog.set()
 
         if is_cancelled():
             raise CancelledDownloadError("Download cancelled by user.")

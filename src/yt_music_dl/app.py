@@ -261,6 +261,79 @@ def create_app(
             200 if all_ok else 503,
         )
 
+    @app.get("/api/telemetry")
+    def get_telemetry() -> tuple[Response, int]:
+        telemetry_fn = getattr(job_manager, "get_telemetry", None)
+        if callable(telemetry_fn):
+            data = telemetry_fn()
+        else:
+            data = {
+                "avg_track_ms": 0.0,
+                "avg_extract_ms": 0.0,
+                "avg_download_ms": 0.0,
+                "avg_ffmpeg_ms": 0.0,
+                "tracks_per_min": 0.0,
+                "success_rate": 100.0,
+                "quarantine_count": 0,
+                "completed_count": 0,
+                "pending_count": 0,
+                "eta_seconds": 0.0,
+                "failure_causes": [],
+                "workers": [],
+                "circuit_breaker": {
+                    "state": "CLOSED",
+                    "consecutive_throttles": 0,
+                    "effective_concurrency": 1,
+                    "cooldown_seconds": 0.0,
+                    "cooldown_remaining_s": 0.0,
+                },
+                "engine_health": {
+                    "state": "HEALTHY",
+                    "label": "Saludable",
+                    "avg_track_s": 0.0,
+                    "tracks_per_min": 0.0,
+                    "eta_seconds": 0.0,
+                },
+            }
+        return jsonify(data), 200
+
+    @app.get("/api/health/diagnostics")
+    def health_diagnostics() -> tuple[Response, int]:
+        ffmpeg_info = preflight.check_ffmpeg()
+        ytdlp_checker = getattr(preflight, "check_ytdlp", None)
+        ytdlp_info = ytdlp_checker() if callable(ytdlp_checker) else _check_ytdlp_status()
+
+        raw_dest = request.args.get("dest_dir") or str(fs.default_music_dir())
+        disk_path = Path(raw_dest)
+        try:
+            disk_path = fs.resolve_dir(str(raw_dest))
+        except Exception:
+            pass
+        while not disk_path.exists() and disk_path.parent != disk_path:
+            disk_path = disk_path.parent
+        if not disk_path.exists():
+            disk_path = Path.cwd()
+
+        usage = shutil.disk_usage(str(disk_path))
+        return (
+            jsonify(
+                {
+                    "yt_dlp": ytdlp_info,
+                    "yt_dlp_version": ytdlp_info.get("version"),
+                    "ffmpeg": ffmpeg_info,
+                    "disk_free_bytes": int(usage.free),
+                    "disk_total_bytes": int(usage.total),
+                    "disk": {
+                        "path": str(disk_path),
+                        "free_bytes": int(usage.free),
+                        "total_bytes": int(usage.total),
+                        "used_bytes": int(usage.used),
+                    },
+                }
+            ),
+            200,
+        )
+
     @app.get("/api/default-dir")
     def default_dir() -> tuple[Response, int]:
         return jsonify({"default_dir": str(fs.default_music_dir())}), 200
@@ -371,12 +444,16 @@ def create_app(
                 }
             )
 
+        list_queue_fn = getattr(job_manager, "list_queue_items", None)
+        queue_items = list_queue_fn(limit=200) if callable(list_queue_fn) else []
+
         return (
             jsonify(
                 {
                     "directory": str(library_dir),
                     "tracks": items,
                     "playlists": playlists_out,
+                    "queue_items": queue_items,
                 }
             ),
             200,

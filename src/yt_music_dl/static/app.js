@@ -14,6 +14,9 @@ const submitBtn = document.getElementById('submit-btn');
 const cancelBtn = document.getElementById('cancel-btn');
 const openFolderBtn = document.getElementById('open-folder-btn');
 const downloadedCountEl = document.getElementById('downloaded-count');
+const engineHealthPill = document.getElementById('engine-health-pill');
+const engineHealthLabel = document.getElementById('engine-health-label');
+const engineHealthMetrics = document.getElementById('engine-health-metrics');
 const backendStatusEl = document.getElementById('backend-status');
 const backendStatusText = document.getElementById('backend-status-text');
 const formError = document.getElementById('form-error');
@@ -41,6 +44,7 @@ const progressCard = document.getElementById('progress-card');
 const trackThumb = document.getElementById('track-thumb');
 const trackTitle = document.getElementById('track-title');
 const jobStatus = document.getElementById('job-status');
+const trackLatencyBadge = document.getElementById('track-latency-badge');
 const processingEngineEl = document.getElementById('processing-engine');
 const progressBar = document.getElementById('progress-bar');
 const progressPercent = document.getElementById('progress-percent');
@@ -59,9 +63,26 @@ const clearFailedHistoryBtn = document.getElementById('clear-failed-history-btn'
 
 const tabDownloader = document.getElementById('tab-downloader');
 const tabLibrary = document.getElementById('tab-library');
+const tabTelemetry = document.getElementById('tab-telemetry');
 const downloaderWorkspace = document.getElementById('downloader-workspace');
 const downloaderPanel = document.getElementById('downloader-panel');
 const historyCard = document.getElementById('history-card');
+const telemetryCard = document.getElementById('telemetry-card');
+const libraryQueueSection = document.getElementById('library-queue-section');
+const libraryQueueList = document.getElementById('library-queue-list');
+const copyTelemetryReportBtn = document.getElementById('copy-telemetry-report-btn');
+const telemetryRefreshBtn = document.getElementById('telemetry-refresh-btn');
+const kpiAvgTrack = document.getElementById('kpi-avg-track');
+const kpiBreakdown = document.getElementById('kpi-breakdown');
+const kpiTpm = document.getElementById('kpi-tpm');
+const kpiSuccessRate = document.getElementById('kpi-success-rate');
+const kpiQuarantine = document.getElementById('kpi-quarantine');
+const kpiCircuitBreaker = document.getElementById('kpi-circuit-breaker');
+const failureCausesBody = document.getElementById('failure-causes-body');
+const diagYtdlpVersion = document.getElementById('diag-ytdlp-version');
+const diagFfmpegStatus = document.getElementById('diag-ffmpeg-status');
+const diagDiskFree = document.getElementById('diag-disk-free');
+const workerLiveLog = document.getElementById('worker-live-log');
 
 let historyDisplayLimit = 20;
 let queuedPlaylistsState = [];
@@ -1352,6 +1373,18 @@ function applySnapshot(data) {
   const status = data.status || 'pending';
   jobStatus.textContent = status;
   jobStatus.className = `badge ${status}`;
+  if (trackLatencyBadge) {
+    const latState = String(data.latency_state || 'HEALTHY').toUpperCase();
+    const latLabel =
+      data.latency_label ||
+      (latState === 'SLOW'
+        ? 'Lento / Throttling'
+        : latState === 'STALLED' || latState === 'ERROR'
+          ? 'Atascado · Reintentando'
+          : 'Normal');
+    trackLatencyBadge.textContent = latLabel;
+    trackLatencyBadge.className = `badge badge-latency is-${latState.toLowerCase()}`;
+  }
   const pct = Math.round(Number(data.progress || 0));
   progressBar.value = pct;
   if (progressPercent) progressPercent.textContent = `${pct}%`;
@@ -1719,27 +1752,37 @@ if (destInput) {
 let libraryItems = [];
 
 function switchViewTab(view) {
+  const isDownloader = view === 'downloader';
   const isLibrary = view === 'library';
+  const isTelemetry = view === 'telemetry';
   if (tabDownloader) {
-    tabDownloader.classList.toggle('is-active', !isLibrary);
-    tabDownloader.setAttribute('aria-selected', String(!isLibrary));
+    tabDownloader.classList.toggle('is-active', isDownloader);
+    tabDownloader.setAttribute('aria-selected', String(isDownloader));
   }
   if (tabLibrary) {
     tabLibrary.classList.toggle('is-active', isLibrary);
     tabLibrary.setAttribute('aria-selected', String(isLibrary));
   }
-  if (downloaderWorkspace) downloaderWorkspace.hidden = isLibrary;
-  if (downloaderPanel) downloaderPanel.hidden = isLibrary;
-  if (historyCard) historyCard.hidden = isLibrary;
-  if (progressCard && isLibrary) {
+  if (tabTelemetry) {
+    tabTelemetry.classList.toggle('is-active', isTelemetry);
+    tabTelemetry.setAttribute('aria-selected', String(isTelemetry));
+  }
+  if (downloaderWorkspace) downloaderWorkspace.hidden = !isDownloader;
+  if (downloaderPanel) downloaderPanel.hidden = !isDownloader;
+  if (historyCard) historyCard.hidden = !isDownloader;
+  if (progressCard && !isDownloader) {
     progressCard.dataset.wasVisible = progressCard.classList.contains('visible') ? '1' : '';
     progressCard.hidden = true;
-  } else if (progressCard && !isLibrary) {
+  } else if (progressCard && isDownloader) {
     progressCard.hidden = false;
   }
   if (libraryCard) libraryCard.hidden = !isLibrary;
+  if (telemetryCard) telemetryCard.hidden = !isTelemetry;
   if (isLibrary) {
     loadLibrary();
+  } else if (isTelemetry) {
+    loadTelemetry();
+    loadDiagnostics();
   }
 }
 
@@ -1967,7 +2010,161 @@ async function loadLibrary() {
       libraryDirLabel.textContent = data.directory;
     }
     renderLibraryPlaylists();
+    renderLibraryQueue(Array.isArray(data.queue_items) ? data.queue_items : []);
     renderLibrary();
+  } catch (_) {}
+}
+
+function renderLibraryQueue(queueItems) {
+  if (!libraryQueueSection || !libraryQueueList) return;
+  const active = queueItems.filter((item) => item && item.status !== 'COMPLETED');
+  libraryQueueList.replaceChildren();
+  if (active.length === 0) {
+    libraryQueueSection.hidden = true;
+    return;
+  }
+  libraryQueueSection.hidden = false;
+  for (const item of active.slice(0, 40)) {
+    const li = document.createElement('li');
+    li.className = 'library-queue-item';
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = item.title || item.url || 'Pista en cola';
+    const badge = document.createElement('span');
+    const st = String(item.status || 'PENDING');
+    badge.className = `badge ${st === 'QUARANTINE' ? 'failed' : 'pending'}`;
+    badge.textContent = st === 'QUARANTINE' && item.error_category ? `${st} (${item.error_category})` : st;
+    li.appendChild(titleSpan);
+    li.appendChild(badge);
+    libraryQueueList.appendChild(li);
+  }
+}
+
+let lastTelemetryData = null;
+let lastDiagnosticsData = null;
+
+function formatBytesGB(bytes) {
+  const num = Number(bytes || 0);
+  if (!Number.isFinite(num) || num <= 0) return '0 GB';
+  return `${(num / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function updateEngineHealthPill(telemetry) {
+  if (!engineHealthPill || !telemetry) return;
+  const eh = telemetry.engine_health || {};
+  const state = String(eh.state || 'HEALTHY').toUpperCase();
+  let cls = 'is-healthy';
+  let label = eh.label || 'Normal';
+  if (state === 'SLOW') {
+    cls = 'is-slow';
+    label = eh.label || 'Lento / Throttling';
+  } else if (state === 'STALLED' || state === 'ERROR') {
+    cls = 'is-stalled';
+    label = eh.label || 'Atascado · Reintentando';
+  }
+  engineHealthPill.className = `status-pill engine-health-pill ${cls}`;
+  if (engineHealthLabel) engineHealthLabel.textContent = label;
+  const avgS = Number(eh.avg_track_s || (Number(telemetry.avg_track_ms || 0) / 1000)).toFixed(1);
+  const tpm = Number(eh.tracks_per_min ?? telemetry.tracks_per_min ?? 0).toFixed(1);
+  const eta = Number(eh.eta_seconds ?? telemetry.eta_seconds ?? 0);
+  const etaStr = eta > 0 ? `${Math.round(eta)}s` : '--';
+  if (engineHealthMetrics) {
+    engineHealthMetrics.textContent = `${avgS} s/pista · ${tpm} pistas/min · ETA ${etaStr}`;
+  }
+}
+
+async function loadTelemetry() {
+  try {
+    const res = await fetch('/api/telemetry');
+    if (!res.ok) return;
+    const data = await res.json();
+    lastTelemetryData = data;
+    updateEngineHealthPill(data);
+
+    if (kpiAvgTrack) {
+      kpiAvgTrack.textContent = `${(Number(data.avg_track_ms || 0) / 1000).toFixed(1)} s`;
+    }
+    if (kpiBreakdown) {
+      const netMs = Math.round(Number(data.avg_extract_ms || 0) + Number(data.avg_download_ms || 0));
+      const ffMs = Math.round(Number(data.avg_ffmpeg_ms || 0));
+      kpiBreakdown.textContent = `${netMs} ms / ${ffMs} ms`;
+    }
+    if (kpiTpm) {
+      kpiTpm.textContent = `${Number(data.tracks_per_min || 0).toFixed(1)} pistas/min`;
+    }
+    if (kpiSuccessRate) {
+      kpiSuccessRate.textContent = `${Number(data.success_rate ?? 100).toFixed(1)}%`;
+    }
+    if (kpiQuarantine) {
+      kpiQuarantine.textContent = String(data.quarantine_count ?? 0);
+    }
+    if (kpiCircuitBreaker) {
+      const cb = data.circuit_breaker || {};
+      const cd = Number(cb.cooldown_remaining_s || 0);
+      kpiCircuitBreaker.textContent = cd > 0 ? `${cb.state || 'OPEN'} (${cd}s)` : String(cb.state || 'CLOSED');
+    }
+
+    if (failureCausesBody) {
+      const causes = Array.isArray(data.failure_causes) ? data.failure_causes : [];
+      failureCausesBody.replaceChildren();
+      if (causes.length === 0) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 3;
+        td.className = 'sub';
+        td.textContent = 'Sin fallas registradas';
+        tr.appendChild(td);
+        failureCausesBody.appendChild(tr);
+      } else {
+        for (const c of causes) {
+          const tr = document.createElement('tr');
+          const tdCat = document.createElement('td');
+          tdCat.textContent = String(c.category || 'UNKNOWN');
+          const tdCount = document.createElement('td');
+          tdCount.textContent = String(c.count || 0);
+          const tdDetail = document.createElement('td');
+          tdDetail.textContent = String(c.last_detail || '-');
+          tr.append(tdCat, tdCount, tdDetail);
+          failureCausesBody.appendChild(tr);
+        }
+      }
+    }
+
+    if (workerLiveLog) {
+      const workers = Array.isArray(data.workers) ? data.workers : [];
+      workerLiveLog.replaceChildren();
+      for (const w of workers) {
+        const li = document.createElement('li');
+        const trackPart = w.current_track ? ` — ${w.current_track}` : '';
+        const latPart = w.latency_label ? ` [${w.latency_label}]` : '';
+        li.textContent = `Worker #${w.worker_id}: ${w.status || 'idle'}${trackPart}${latPart} (${w.message || ''})`;
+        workerLiveLog.appendChild(li);
+      }
+    }
+  } catch (_) {}
+}
+
+async function loadDiagnostics() {
+  try {
+    const destVal = destInput ? destInput.value.trim() : '';
+    const url = destVal
+      ? `/api/health/diagnostics?dest_dir=${encodeURIComponent(destVal)}`
+      : '/api/health/diagnostics';
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+    lastDiagnosticsData = data;
+    if (diagYtdlpVersion) {
+      const ver = data.yt_dlp_version || (data.yt_dlp && data.yt_dlp.version) || 'No disponible';
+      diagYtdlpVersion.textContent = String(ver);
+    }
+    if (diagFfmpegStatus) {
+      const ff = data.ffmpeg || {};
+      diagFfmpegStatus.textContent = ff.available ? 'Disponible (ffmpeg + ffprobe)' : 'No disponible';
+    }
+    if (diagDiskFree) {
+      const freeBytes = data.disk_free_bytes ?? (data.disk && data.disk.free_bytes) ?? 0;
+      diagDiskFree.textContent = formatBytesGB(freeBytes);
+    }
   } catch (_) {}
 }
 
@@ -1977,9 +2174,35 @@ if (tabDownloader) {
 if (tabLibrary) {
   tabLibrary.addEventListener('click', () => switchViewTab('library'));
 }
+if (tabTelemetry) {
+  tabTelemetry.addEventListener('click', () => switchViewTab('telemetry'));
+}
+if (telemetryRefreshBtn) {
+  telemetryRefreshBtn.addEventListener('click', () => {
+    loadTelemetry();
+    loadDiagnostics();
+  });
+}
+if (copyTelemetryReportBtn) {
+  copyTelemetryReportBtn.addEventListener('click', async () => {
+    const report = JSON.stringify(
+      { telemetry: lastTelemetryData, diagnostics: lastDiagnosticsData },
+      null,
+      2
+    );
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(report);
+      }
+    } catch (_) {}
+  });
+}
 if (libraryRefreshBtn) {
   libraryRefreshBtn.addEventListener('click', loadLibrary);
 }
+
+loadTelemetry();
+setInterval(loadTelemetry, 3000);
 if (librarySyncAllBtn) {
   librarySyncAllBtn.addEventListener('click', async () => {
     setButtonLoading(librarySyncAllBtn, true, 'Sincronizando...');

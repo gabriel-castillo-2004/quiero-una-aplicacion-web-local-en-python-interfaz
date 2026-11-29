@@ -82,6 +82,43 @@ class SqlitePersistenceAdapter:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS queue_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id TEXT NOT NULL,
+                    track_index INTEGER NOT NULL DEFAULT 0,
+                    video_id TEXT NOT NULL DEFAULT '',
+                    title TEXT NOT NULL DEFAULT '',
+                    url TEXT NOT NULL DEFAULT '',
+                    dest_dir TEXT NOT NULL DEFAULT '',
+                    audio_format TEXT NOT NULL DEFAULT 'mp3',
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    t_extract_ms REAL NOT NULL DEFAULT 0,
+                    t_download_ms REAL NOT NULL DEFAULT 0,
+                    t_ffmpeg_ms REAL NOT NULL DEFAULT 0,
+                    total_ms REAL NOT NULL DEFAULT 0,
+                    error_category TEXT,
+                    error_detail TEXT,
+                    latency_state TEXT NOT NULL DEFAULT 'HEALTHY',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    UNIQUE(job_id, track_index, video_id)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS cover_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    thumbnail_url TEXT NOT NULL,
+                    content_type TEXT NOT NULL DEFAULT 'image/jpeg',
+                    local_path TEXT,
+                    updated_at REAL NOT NULL
+                )
+                """
+            )
             conn.commit()
 
     def save_job(self, job: JobState) -> None:
@@ -367,3 +404,238 @@ class SqlitePersistenceAdapter:
             error=row["error"],
             created_at=float(row["created_at"]),
         )
+
+    def enqueue_items(self, job_id: str, items: list[dict[str, Any]]) -> None:
+        """Persist granular queue items immediately upon job submission."""
+        if not items:
+            return
+        now = time.time()
+        rows = []
+        for idx, item in enumerate(items, start=1):
+            t_idx = item.get("track_index")
+            if not isinstance(t_idx, int):
+                t_idx = idx
+            rows.append(
+                (
+                    job_id,
+                    t_idx,
+                    str(item.get("video_id") or ""),
+                    str(item.get("title") or ""),
+                    str(item.get("url") or ""),
+                    str(item.get("dest_dir") or ""),
+                    str(item.get("audio_format") or "mp3"),
+                    str(item.get("status") or "PENDING"),
+                    int(item.get("attempts") or 0),
+                    float(item.get("t_extract_ms") or 0.0),
+                    float(item.get("t_download_ms") or 0.0),
+                    float(item.get("t_ffmpeg_ms") or 0.0),
+                    float(item.get("total_ms") or 0.0),
+                    item.get("error_category"),
+                    item.get("error_detail"),
+                    str(item.get("latency_state") or "HEALTHY"),
+                    now,
+                    now,
+                )
+            )
+        with self._lock, self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO queue_items (
+                    job_id, track_index, video_id, title, url, dest_dir,
+                    audio_format, status, attempts, t_extract_ms, t_download_ms,
+                    t_ffmpeg_ms, total_ms, error_category, error_detail,
+                    latency_state, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(job_id, track_index, video_id) DO UPDATE SET
+                    status = excluded.status,
+                    title = CASE WHEN excluded.title != '' THEN excluded.title ELSE queue_items.title END,
+                    updated_at = excluded.updated_at
+                """,
+                rows,
+            )
+            conn.commit()
+
+    def update_queue_item(
+        self,
+        job_id: str,
+        *,
+        track_index: int | None = None,
+        video_id: str | None = None,
+        status: str | None = None,
+        attempts: int | None = None,
+        t_extract_ms: float | None = None,
+        t_download_ms: float | None = None,
+        t_ffmpeg_ms: float | None = None,
+        total_ms: float | None = None,
+        error_category: str | None = None,
+        error_detail: str | None = None,
+        latency_state: str | None = None,
+    ) -> None:
+        """Update status, timings, or error details for queue items of a job."""
+        assignments: list[str] = ["updated_at = ?"]
+        params: list[Any] = [time.time()]
+        field_map = {
+            "status": status,
+            "attempts": attempts,
+            "t_extract_ms": t_extract_ms,
+            "t_download_ms": t_download_ms,
+            "t_ffmpeg_ms": t_ffmpeg_ms,
+            "total_ms": total_ms,
+            "error_category": error_category,
+            "error_detail": error_detail,
+            "latency_state": latency_state,
+        }
+        for col, val in field_map.items():
+            if val is not None:
+                assignments.append(f"{col} = ?")
+                params.append(val)
+
+        where_clauses = ["job_id = ?"]
+        params.append(job_id)
+        if track_index is not None:
+            where_clauses.append("track_index = ?")
+            params.append(track_index)
+        if video_id is not None:
+            where_clauses.append("video_id = ?")
+            params.append(video_id)
+
+        sql = f"UPDATE queue_items SET {', '.join(assignments)} WHERE {' AND '.join(where_clauses)}"
+        with self._lock, self._connect() as conn:
+            conn.execute(sql, params)
+            conn.commit()
+
+    def list_queue_items(
+        self,
+        *,
+        statuses: Iterable[str] | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Return persisted queue_items ordered by most recently updated."""
+        params: list[Any] = []
+        where = ""
+        if statuses:
+            clean = [str(s).strip() for s in statuses if str(s).strip()]
+            if clean:
+                placeholders = ",".join("?" for _ in clean)
+                where = f"WHERE status IN ({placeholders})"
+                params.extend(clean)
+        params.append(max(1, int(limit)))
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM queue_items {where} ORDER BY updated_at DESC, id ASC LIMIT ?",
+                params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_telemetry_summary(self) -> dict[str, Any]:
+        """Compute aggregate track timings, success rate, quarantine count, and failure causes."""
+        with self._lock, self._connect() as conn:
+            agg = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_count,
+                    SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_count,
+                    SUM(CASE WHEN status = 'QUARANTINE' THEN 1 ELSE 0 END) AS quarantine_count,
+                    SUM(CASE WHEN status IN ('PENDING', 'EXTRACTING', 'DOWNLOADING', 'POSTPROCESSING') THEN 1 ELSE 0 END) AS pending_count,
+                    AVG(CASE WHEN status = 'COMPLETED' AND total_ms > 0 THEN total_ms END) AS avg_track_ms,
+                    AVG(CASE WHEN status = 'COMPLETED' AND t_extract_ms > 0 THEN t_extract_ms END) AS avg_extract_ms,
+                    AVG(CASE WHEN status = 'COMPLETED' AND t_download_ms > 0 THEN t_download_ms END) AS avg_download_ms,
+                    AVG(CASE WHEN status = 'COMPLETED' AND t_ffmpeg_ms > 0 THEN t_ffmpeg_ms END) AS avg_ffmpeg_ms,
+                    MIN(CASE WHEN status = 'COMPLETED' THEN created_at END) AS first_ts,
+                    MAX(CASE WHEN status = 'COMPLETED' THEN updated_at END) AS last_ts
+                FROM queue_items
+                """
+            ).fetchone()
+
+            cause_rows = conn.execute(
+                """
+                SELECT
+                    COALESCE(error_category, 'UNKNOWN') AS category,
+                    COUNT(*) AS count,
+                    MAX(error_detail) AS last_detail
+                FROM queue_items
+                WHERE error_category IS NOT NULL AND error_category != ''
+                GROUP BY error_category
+                ORDER BY count DESC
+                """
+            ).fetchall()
+
+        completed_count = int((agg["completed_count"] or 0) if agg else 0)
+        quarantine_count = int((agg["quarantine_count"] or 0) if agg else 0)
+        pending_count = int((agg["pending_count"] or 0) if agg else 0)
+        avg_track_ms = float((agg["avg_track_ms"] or 0.0) if agg else 0.0)
+        avg_extract_ms = float((agg["avg_extract_ms"] or 0.0) if agg else 0.0)
+        avg_download_ms = float((agg["avg_download_ms"] or 0.0) if agg else 0.0)
+        avg_ffmpeg_ms = float((agg["avg_ffmpeg_ms"] or 0.0) if agg else 0.0)
+
+        finished_total = completed_count + quarantine_count
+        success_rate = (
+            round((completed_count / finished_total) * 100.0, 1)
+            if finished_total > 0
+            else 100.0
+        )
+
+        tracks_per_min = 0.0
+        if completed_count > 0 and avg_track_ms > 0:
+            tracks_per_min = round(60000.0 / avg_track_ms, 2)
+        elif completed_count > 0 and agg and agg["first_ts"] and agg["last_ts"]:
+            span_min = max((float(agg["last_ts"]) - float(agg["first_ts"])) / 60.0, 1.0 / 60.0)
+            tracks_per_min = round(completed_count / span_min, 2)
+
+        failure_causes = [
+            {
+                "category": str(r["category"]),
+                "count": int(r["count"]),
+                "last_detail": str(r["last_detail"] or ""),
+            }
+            for r in cause_rows
+        ]
+        return {
+            "avg_track_ms": round(avg_track_ms, 1),
+            "avg_extract_ms": round(avg_extract_ms, 1),
+            "avg_download_ms": round(avg_download_ms, 1),
+            "avg_ffmpeg_ms": round(avg_ffmpeg_ms, 1),
+            "tracks_per_min": tracks_per_min,
+            "success_rate": success_rate,
+            "quarantine_count": quarantine_count,
+            "completed_count": completed_count,
+            "pending_count": pending_count,
+            "failure_causes": failure_causes,
+        }
+
+    def get_cached_cover(self, cache_key: str) -> dict[str, Any] | None:
+        """Return cached cover metadata if present."""
+        if not cache_key:
+            return None
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM cover_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def save_cached_cover(
+        self,
+        *,
+        cache_key: str,
+        thumbnail_url: str,
+        local_path: str | None = None,
+        content_type: str = "image/jpeg",
+    ) -> None:
+        """Persist cover cache entry keyed by URL/album."""
+        if not cache_key or not thumbnail_url:
+            return
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO cover_cache (cache_key, thumbnail_url, content_type, local_path, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    thumbnail_url = excluded.thumbnail_url,
+                    content_type = excluded.content_type,
+                    local_path = COALESCE(excluded.local_path, cover_cache.local_path),
+                    updated_at = excluded.updated_at
+                """,
+                (cache_key, thumbnail_url, content_type, local_path, time.time()),
+            )
+            conn.commit()
