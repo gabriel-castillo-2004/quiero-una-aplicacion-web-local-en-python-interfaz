@@ -709,6 +709,7 @@ class JobManager:
                 skipped_count=len(manifest.skipped_archive),
                 failed_count=len(manifest.failed),
             )
+            self._fs.cleanup_dir(staging_dir)
             with self._lock:
                 current = self._jobs[job_id]
                 completed = current.transition(
@@ -765,6 +766,7 @@ class JobManager:
             self._event_bus.publish(job_id, "completed", payload)
 
         except CancelledDownloadError:
+            self._fs.cleanup_dir(staging_dir)
             self._mark_cancelled(job_id)
         except Exception as exc:
             err_msg = str(exc) or exc.__class__.__name__
@@ -775,6 +777,7 @@ class JobManager:
                 message=err_msg,
                 error=err_msg,
             )
+            self._fs.cleanup_dir(staging_dir)
             failed_job: JobState | None = None
             with self._lock:
                 current = self._jobs[job_id]
