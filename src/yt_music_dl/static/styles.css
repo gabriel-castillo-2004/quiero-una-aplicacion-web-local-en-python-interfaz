@@ -265,12 +265,20 @@ form {
   pointer-events: none;
 }
 
-.input-with-icon input {
+.input-with-icon input,
+.input-with-icon textarea {
   width: 100%;
   padding-left: 2.35rem;
 }
 
+.input-with-icon textarea {
+  resize: vertical;
+  min-height: 2.75rem;
+  line-height: 1.4;
+}
+
 input,
+textarea,
 select,
 button {
   font: inherit;

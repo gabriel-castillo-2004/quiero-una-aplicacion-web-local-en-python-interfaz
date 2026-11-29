@@ -1079,7 +1079,7 @@ async function finalizeHistoryFromJob(jobId, data) {
 
   if (data.status === 'completed' && promoted.length > 0) {
     if (downloadZipBtn) {
-      downloadZipBtn.href = `/api/jobs/${jobId}/zip`;
+      downloadZipBtn.href = `/api/jobs/${jobId}/zip?include_m3u=1`;
       downloadZipBtn.hidden = false;
     }
     const items = loadHistory().filter((it) => it.job_id !== jobId);
@@ -1258,7 +1258,14 @@ if (retryBtn) {
   });
 }
 
-async function submitDownloadJob(requestPayload) {
+function parseInputUrls(raw) {
+  return String(raw || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+async function submitDownloadJob(requestPayload, { monitor = true } = {}) {
   clearFormError();
   if (form) form.setAttribute('aria-busy', 'true');
   setButtonLoading(submitBtn, true, 'Iniciando...');
@@ -1277,13 +1284,13 @@ async function submitDownloadJob(requestPayload) {
       setButtonLoading(submitBtn, false);
       if (form) form.removeAttribute('aria-busy');
       showFormError(data.error || 'Error al crear el trabajo.', {
-        onRetry: () => submitDownloadJob(requestPayload),
+        onRetry: () => submitDownloadJob(requestPayload, { monitor }),
       });
-      return;
+      return false;
     }
 
     setButtonLoading(submitBtn, false);
-    submitBtn.disabled = true;
+    submitBtn.disabled = false;
     if (form) form.removeAttribute('aria-busy');
     setBackendStatus('online', 'Conectado');
 
@@ -1294,41 +1301,43 @@ async function submitDownloadJob(requestPayload) {
       ? new Set(requestPayload.selected_tracks)
       : null;
 
-    if (previewTracks.length > 0) {
-      queueTracksState = previewTracks
-        .filter((t) => !selectedSet || selectedSet.has(t.index))
-        .map((t) => ({
-          id: t.id || '',
-          index: t.index,
-          url: t.url || (t.id ? `https://www.youtube.com/watch?v=${t.id}` : ''),
-          title: `${String(t.index).padStart(2, '0')} - ${t.title}`,
-          rawTitle: t.title,
-          status: 'queued',
-          label: 'En cola',
-          badgeClass: '',
-        }));
-    } else {
-      queueTracksState = [
-        {
-          id: '',
-          url: requestPayload.url,
-          title: (currentPreview && currentPreview.title) || requestPayload.url,
-          rawTitle: (currentPreview && currentPreview.title) || requestPayload.url,
-          status: 'queued',
-          label: 'En cola',
-          badgeClass: '',
-        },
-      ];
-    }
-    renderLiveTrackQueue();
+    if (monitor) {
+      if (previewTracks.length > 0 && requestPayload.tracks) {
+        queueTracksState = previewTracks
+          .filter((t) => !selectedSet || selectedSet.has(t.index))
+          .map((t) => ({
+            id: t.id || '',
+            index: t.index,
+            url: t.url || (t.id ? `https://www.youtube.com/watch?v=${t.id}` : ''),
+            title: `${String(t.index).padStart(2, '0')} - ${t.title}`,
+            rawTitle: t.title,
+            status: 'queued',
+            label: 'En cola',
+            badgeClass: '',
+          }));
+      } else {
+        queueTracksState = [
+          {
+            id: '',
+            url: requestPayload.url,
+            title: (currentPreview && currentPreview.title) || requestPayload.url,
+            rawTitle: (currentPreview && currentPreview.title) || requestPayload.url,
+            status: 'queued',
+            label: 'En cola',
+            badgeClass: '',
+          },
+        ];
+      }
+      renderLiveTrackQueue();
 
-    currentJobMeta = {
-      title: (currentPreview && currentPreview.title) || requestPayload.url,
-      author: (currentPreview && currentPreview.author) || '',
-      playlist_title: (currentPreview && currentPreview.is_playlist) ? currentPreview.title : '',
-      thumbnail_url: (currentPreview && (currentPreview.thumbnail || currentPreview.thumbnail_url)) || '',
-      requestPayload,
-    };
+      currentJobMeta = {
+        title: (currentPreview && currentPreview.title) || requestPayload.url,
+        author: (currentPreview && currentPreview.author) || '',
+        playlist_title: (currentPreview && currentPreview.is_playlist) ? currentPreview.title : '',
+        thumbnail_url: (currentPreview && (currentPreview.thumbnail || currentPreview.thumbnail_url)) || '',
+        requestPayload,
+      };
+    }
 
     upsertHistory({
       id: data.job_id,
@@ -1337,20 +1346,24 @@ async function submitDownloadJob(requestPayload) {
       dest_dir: requestPayload.dest_dir,
       format: requestPayload.format,
       quality: requestPayload.quality,
-      title: currentJobMeta.title,
-      author: currentJobMeta.author,
-      playlist_title: currentJobMeta.playlist_title,
-      thumbnail_url: currentJobMeta.thumbnail_url,
+      title: (monitor && currentJobMeta && currentJobMeta.title) || requestPayload.url,
+      author: (monitor && currentJobMeta && currentJobMeta.author) || '',
+      playlist_title: (monitor && currentJobMeta && currentJobMeta.playlist_title) || '',
+      thumbnail_url: (monitor && currentJobMeta && currentJobMeta.thumbnail_url) || '',
       status: data.status || 'pending',
     });
-    startMonitoring(data.job_id);
+    if (monitor) {
+      startMonitoring(data.job_id);
+    }
+    return true;
   } catch (_) {
     setButtonLoading(submitBtn, false);
     if (form) form.removeAttribute('aria-busy');
     setBackendStatus('offline', 'Sin conexión');
     showFormError('Error de conexión con el servidor local.', {
-      onRetry: () => submitDownloadJob(requestPayload),
+      onRetry: () => submitDownloadJob(requestPayload, { monitor }),
     });
+    return false;
   }
 }
 
@@ -1361,7 +1374,10 @@ if (pasteBtn) {
       const text = await navigator.clipboard.readText();
       if (text && text.trim()) {
         urlInput.value = text.trim();
-        fetchPreview(urlInput.value);
+        const urls = parseInputUrls(urlInput.value);
+        if (urls.length > 0) {
+          fetchPreview(urls[0]);
+        }
       }
     } catch (_) {
       urlInput.focus();
@@ -1597,13 +1613,15 @@ if (historyPlaylistFilter) {
 
 urlInput.addEventListener('input', () => {
   clearTimeout(previewTimer);
-  const val = urlInput.value.trim();
+  const urls = parseInputUrls(urlInput.value);
+  const val = urls[0] || '';
   previewTimer = setTimeout(() => fetchPreview(val), 450);
 });
 
 if (previewRefreshBtn) {
   previewRefreshBtn.addEventListener('click', () => {
-    const val = urlInput.value.trim();
+    const urls = parseInputUrls(urlInput.value);
+    const val = urls[0] || '';
     if (val) {
       fetchPreview(val, { refresh: true });
     }
@@ -1612,7 +1630,8 @@ if (previewRefreshBtn) {
 
 if (formatQualitySelect) {
   formatQualitySelect.addEventListener('change', () => {
-    const val = urlInput.value.trim();
+    const urls = parseInputUrls(urlInput.value);
+    const val = urls[0] || '';
     if (val && currentPreview) {
       fetchPreview(val);
     }
@@ -1646,10 +1665,14 @@ openFolderBtn.addEventListener('click', async () => {
 
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const url = urlInput.value.trim();
+  const urls = parseInputUrls(urlInput.value);
+  if (urls.length === 0) {
+    showFormError('Ingresa al menos una URL válida de YouTube.');
+    return;
+  }
   const destDir = destInput.value.trim();
   const { format, quality } = parseFormatQuality();
-  const selectedTracks = getSelectedTrackIndices();
+  const selectedTracks = urls.length === 1 ? getSelectedTrackIndices() : null;
 
   if (Array.isArray(selectedTracks) && selectedTracks.length === 0) {
     showFormError('Selecciona al menos una canción de la playlist.');
@@ -1660,29 +1683,40 @@ form.addEventListener('submit', async (e) => {
     ? Number.parseInt(concurrencySelect.value, 10) || 1
     : 1;
 
-  const payload = {
-    url,
-    dest_dir: destDir,
-    format,
-    quality,
-    concurrency,
-    skip_duplicates: skipDuplicatesCheckbox ? skipDuplicatesCheckbox.checked : false,
-  };
-  if (Array.isArray(selectedTracks) && selectedTracks.length > 0) {
-    payload.selected_tracks = selectedTracks;
+  const isAlreadyActive = Boolean(currentJobId && !progressCard.hidden && cancelBtn && !cancelBtn.disabled);
+  for (let idx = 0; idx < urls.length; idx += 1) {
+    const url = urls[idx];
+    const payload = {
+      url,
+      dest_dir: destDir,
+      format,
+      quality,
+      concurrency,
+      skip_duplicates: skipDuplicatesCheckbox ? skipDuplicatesCheckbox.checked : false,
+    };
+    if (urls.length === 1 && Array.isArray(selectedTracks) && selectedTracks.length > 0) {
+      payload.selected_tracks = selectedTracks;
+    }
+    if (
+      urls.length === 1 &&
+      currentPreview &&
+      Array.isArray(currentPreview.tracks) &&
+      currentPreview.tracks.length > 0
+    ) {
+      const selectedSet = Array.isArray(selectedTracks) ? new Set(selectedTracks) : null;
+      payload.tracks = currentPreview.tracks
+        .filter((t) => !selectedSet || selectedSet.has(t.index))
+        .map((t) => ({
+          index: t.index,
+          id: t.id || '',
+          title: t.title || '',
+          url: t.url || (t.id ? `https://www.youtube.com/watch?v=${t.id}` : ''),
+        }));
+    }
+    const shouldMonitor = !isAlreadyActive && idx === 0;
+    const ok = await submitDownloadJob(payload, { monitor: shouldMonitor });
+    if (!ok) break;
   }
-  if (currentPreview && Array.isArray(currentPreview.tracks) && currentPreview.tracks.length > 0) {
-    const selectedSet = Array.isArray(selectedTracks) ? new Set(selectedTracks) : null;
-    payload.tracks = currentPreview.tracks
-      .filter((t) => !selectedSet || selectedSet.has(t.index))
-      .map((t) => ({
-        index: t.index,
-        id: t.id || '',
-        title: t.title || '',
-        url: t.url || (t.id ? `https://www.youtube.com/watch?v=${t.id}` : ''),
-      }));
-  }
-  await submitDownloadJob(payload);
 });
 
 cancelBtn.addEventListener('click', async () => {
