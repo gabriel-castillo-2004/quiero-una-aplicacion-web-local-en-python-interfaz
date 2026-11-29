@@ -6,9 +6,15 @@ from dataclasses import replace
 from pathlib import Path
 import queue
 import threading
+import time
+from typing import Any
 import uuid
 
-from yt_music_dl.adapters.ytdlp_adapter import CancelledDownloadError
+from yt_music_dl.adapters.ytdlp_adapter import (
+    CancelledDownloadError,
+    YtDlpAdapter,
+    classify_error,
+)
 from yt_music_dl.models import (
     TERMINAL_STATUSES,
     DownloadManifest,
@@ -21,6 +27,73 @@ from yt_music_dl.ports import DownloaderPort, EventBusPort, FileSystemPort, Pers
 AUDIO_EXTENSIONS = frozenset(
     {".mp3", ".m4a", ".webm", ".opus", ".ogg", ".aac", ".flac", ".wav", ".mp4"}
 )
+
+
+class CircuitBreaker:
+    """Progressive cooldown circuit breaker for HTTP 429 / sustained throttling."""
+
+    COOLDOWN_STAGES: tuple[float, ...] = (15.0, 30.0, 60.0)
+
+    def __init__(self, max_workers: int = 1) -> None:
+        self._max_workers = max(1, int(max_workers))
+        self._lock = threading.Lock()
+        self._consecutive_throttles = 0
+        self._stage_idx = 0
+        self._state = "CLOSED"
+        self._effective_concurrency = self._max_workers
+        self._cooldown_seconds = 0.0
+        self._cooldown_until_mono = 0.0
+
+    @property
+    def effective_concurrency(self) -> int:
+        with self._lock:
+            return self._effective_concurrency
+
+    def record_throttle(self) -> dict[str, Any]:
+        with self._lock:
+            self._consecutive_throttles += 1
+            if self._consecutive_throttles >= 3:
+                self._state = "OPEN"
+                self._effective_concurrency = 1
+                self._cooldown_seconds = self.COOLDOWN_STAGES[
+                    min(self._stage_idx, len(self.COOLDOWN_STAGES) - 1)
+                ]
+                self._stage_idx = min(self._stage_idx + 1, len(self.COOLDOWN_STAGES) - 1)
+                self._cooldown_until_mono = time.monotonic() + self._cooldown_seconds
+            return self._snapshot_unlocked()
+
+    def record_success(self) -> None:
+        with self._lock:
+            self._consecutive_throttles = 0
+            self._stage_idx = 0
+            self._state = "CLOSED"
+            self._effective_concurrency = self._max_workers
+            self._cooldown_seconds = 0.0
+            self._cooldown_until_mono = 0.0
+
+    def remaining_cooldown_s(self) -> float:
+        with self._lock:
+            if self._state != "OPEN":
+                return 0.0
+            rem = self._cooldown_until_mono - time.monotonic()
+            if rem <= 0.0:
+                self._state = "HALF_OPEN"
+                return 0.0
+            return round(rem, 1)
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return self._snapshot_unlocked()
+
+    def _snapshot_unlocked(self) -> dict[str, Any]:
+        rem = max(0.0, self._cooldown_until_mono - time.monotonic()) if self._state == "OPEN" else 0.0
+        return {
+            "state": self._state,
+            "consecutive_throttles": self._consecutive_throttles,
+            "effective_concurrency": self._effective_concurrency,
+            "cooldown_seconds": self._cooldown_seconds,
+            "cooldown_remaining_s": round(rem, 1),
+        }
 
 
 class JobManager:
@@ -52,6 +125,22 @@ class JobManager:
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._shutdown_called = False
         self._shutdown_event = threading.Event()
+        self._circuit_breaker = CircuitBreaker(max_workers=self._max_workers)
+        self._worker_states: dict[int, dict[str, Any]] = {
+            idx: {
+                "worker_id": idx + 1,
+                "status": "idle",
+                "job_id": None,
+                "current_track": None,
+                "phase": None,
+                "latency_state": "HEALTHY",
+                "latency_label": "Normal",
+                "speed_bps": None,
+                "last_heartbeat_at": None,
+                "message": "En espera",
+            }
+            for idx in range(self._max_workers)
+        }
 
         if self._store is not None:
             for persisted in self._store.load_jobs():
@@ -127,9 +216,120 @@ class JobManager:
             self._cancel_events[job_id] = threading.Event()
 
         self._persist_job(job)
+        self._enqueue_granular_items(job_id, request)
         self._event_bus.publish(job_id, "status", snapshot.to_dict())
         self._queue.put(job_id)
         return job
+
+    def _enqueue_granular_items(self, job_id: str, request: DownloadRequest) -> None:
+        if self._store is None or not hasattr(self._store, "enqueue_items"):
+            return
+        items: list[dict[str, Any]] = []
+        if request.track_metadata:
+            for pos, track in enumerate(request.track_metadata, start=1):
+                if not isinstance(track, dict):
+                    continue
+                idx_val = track.get("index")
+                track_index = idx_val if isinstance(idx_val, int) else pos
+                vid = str(track.get("id") or "")
+                title = str(track.get("title") or f"Pista {track_index}")
+                url = str(track.get("url") or request.url)
+                already = bool(track.get("already_downloaded"))
+                items.append(
+                    {
+                        "track_index": track_index,
+                        "video_id": vid,
+                        "title": title,
+                        "url": url,
+                        "dest_dir": str(request.dest_dir),
+                        "audio_format": request.audio_format,
+                        "status": "COMPLETED" if already else "PENDING",
+                    }
+                )
+        if not items:
+            items.append(
+                {
+                    "track_index": 1,
+                    "video_id": "",
+                    "title": request.url,
+                    "url": request.url,
+                    "dest_dir": str(request.dest_dir),
+                    "audio_format": request.audio_format,
+                    "status": "PENDING",
+                }
+            )
+        with self._store_lock:
+            self._store.enqueue_items(job_id, items)
+
+    def _update_queue_item(self, job_id: str, **kwargs: Any) -> None:
+        if self._store is None or not hasattr(self._store, "update_queue_item"):
+            return
+        with self._store_lock:
+            self._store.update_queue_item(job_id, **kwargs)
+
+    def list_queue_items(
+        self, *, statuses: list[str] | None = None, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        if self._store is None or not hasattr(self._store, "list_queue_items"):
+            return []
+        with self._store_lock:
+            return list(self._store.list_queue_items(statuses=statuses, limit=limit))
+
+    def get_telemetry(self) -> dict[str, Any]:
+        """Return live telemetry KPIs, failure causes, circuit breaker, and worker states."""
+        summary: dict[str, Any] = {
+            "avg_track_ms": 0.0,
+            "avg_extract_ms": 0.0,
+            "avg_download_ms": 0.0,
+            "avg_ffmpeg_ms": 0.0,
+            "tracks_per_min": 0.0,
+            "success_rate": 100.0,
+            "quarantine_count": 0,
+            "completed_count": 0,
+            "pending_count": 0,
+            "failure_causes": [],
+        }
+        if self._store is not None and hasattr(self._store, "get_telemetry_summary"):
+            with self._store_lock:
+                summary = dict(self._store.get_telemetry_summary())
+
+        cb = self._circuit_breaker.snapshot()
+        with self._lock:
+            workers = [dict(w) for _, w in sorted(self._worker_states.items())]
+
+        health_state = "HEALTHY"
+        health_label = "Saludable"
+        if cb["state"] == "OPEN" or any(
+            w.get("latency_state") in {"STALLED", "ERROR"} for w in workers
+        ):
+            health_state = "STALLED"
+            health_label = "Atascado · Reintentando"
+        elif any(w.get("latency_state") == "SLOW" for w in workers):
+            health_state = "SLOW"
+            health_label = "Lento / Throttling"
+
+        avg_ms = float(summary.get("avg_track_ms") or 0.0)
+        pending_count = int(summary.get("pending_count") or 0)
+        eff_conc = max(1, int(cb.get("effective_concurrency") or 1))
+        eta_seconds = (
+            round((pending_count * (avg_ms / 1000.0)) / eff_conc, 1)
+            if pending_count > 0 and avg_ms > 0
+            else 0.0
+        )
+
+        return {
+            **summary,
+            "eta_seconds": eta_seconds,
+            "circuit_breaker": cb,
+            "workers": workers,
+            "engine_health": {
+                "state": health_state,
+                "label": health_label,
+                "avg_track_s": round(avg_ms / 1000.0, 1) if avg_ms > 0 else 0.0,
+                "tracks_per_min": summary.get("tracks_per_min", 0.0),
+                "eta_seconds": eta_seconds,
+            },
+        }
 
     def get_job(self, job_id: str) -> JobState | None:
         """Return the current immutable JobState for job_id, or None if unknown."""
@@ -239,20 +439,42 @@ class JobManager:
         for worker in self._workers:
             worker.join(timeout=timeout)
 
+    def _set_worker_state(self, worker_idx: int, **updates: Any) -> None:
+        with self._lock:
+            state = self._worker_states.get(worker_idx)
+            if state is not None:
+                state.update(updates)
+
     def _worker_loop(self, worker_idx: int = 0) -> None:
         if worker_idx > 0 and self._shutdown_event.wait(timeout=worker_idx * 1.5):
             return
         while True:
+            while (
+                worker_idx >= self._circuit_breaker.effective_concurrency
+                and not self._shutdown_event.is_set()
+            ):
+                self._shutdown_event.wait(timeout=0.5)
             job_id = self._queue.get()
             if job_id is None:
                 self._queue.task_done()
                 break
             try:
-                self._execute_job(job_id)
+                self._execute_job(job_id, worker_idx=worker_idx)
             finally:
+                self._set_worker_state(
+                    worker_idx,
+                    status="idle",
+                    job_id=None,
+                    current_track=None,
+                    phase=None,
+                    latency_state="HEALTHY",
+                    latency_label="Normal",
+                    speed_bps=None,
+                    message="En espera",
+                )
                 self._queue.task_done()
 
-    def _execute_job(self, job_id: str) -> None:
+    def _execute_job(self, job_id: str, worker_idx: int = 0) -> None:
         with self._lock:
             job = self._jobs.get(job_id)
             cancel_ev = self._cancel_events.get(job_id)
@@ -267,6 +489,22 @@ class JobManager:
             self._mark_cancelled(job_id)
             return
 
+        if isinstance(self._downloader, YtDlpAdapter):
+            rem_cooldown = self._circuit_breaker.remaining_cooldown_s()
+            if rem_cooldown > 0:
+                self._set_worker_state(
+                    worker_idx,
+                    status="cooldown",
+                    job_id=job_id,
+                    latency_state="SLOW",
+                    latency_label="Enfriamiento Circuit Breaker",
+                    message=f"Enfriamiento HTTP 429 ({rem_cooldown}s)",
+                )
+                self._shutdown_event.wait(timeout=rem_cooldown)
+                if cancel_ev.is_set() or self._shutdown_event.is_set():
+                    self._mark_cancelled(job_id)
+                    return
+
         staging_dir = self._staging_root / job_id
         staging_dir.mkdir(parents=True, exist_ok=True)
         archive_path = job.request.dest_dir / "archive.txt"
@@ -276,6 +514,21 @@ class JobManager:
                     archive_path, audio_format=job.request.audio_format
                 )
 
+        job_start_mono = time.monotonic()
+        last_timings = {"t_extract_ms": 0.0, "t_download_ms": 0.0, "t_ffmpeg_ms": 0.0}
+
+        self._set_worker_state(
+            worker_idx,
+            status="downloading",
+            job_id=job_id,
+            phase="extracting",
+            latency_state="HEALTHY",
+            latency_label="Normal",
+            last_heartbeat_at=time.time(),
+            message="Iniciando descarga",
+        )
+        self._update_queue_item(job_id, status="DOWNLOADING", latency_state="HEALTHY")
+
         self._transition_and_publish(
             job_id,
             "downloading",
@@ -284,31 +537,118 @@ class JobManager:
                 status="downloading",
                 progress=0.0,
                 message="Starting download",
+                last_heartbeat_at=time.time(),
             ),
             event_type="status",
         )
 
         def on_progress(snap: ProgressSnapshot) -> None:
-            normalized = replace(snap, job_id=job_id)
+            normalized = replace(
+                snap,
+                job_id=job_id,
+                last_heartbeat_at=snap.last_heartbeat_at or time.time(),
+            )
+            last_timings["t_extract_ms"] = max(last_timings["t_extract_ms"], normalized.t_extract_ms)
+            last_timings["t_download_ms"] = max(last_timings["t_download_ms"], normalized.t_download_ms)
+            last_timings["t_ffmpeg_ms"] = max(last_timings["t_ffmpeg_ms"], normalized.t_ffmpeg_ms)
+
+            if normalized.latency_state == "SLOW":
+                self._circuit_breaker.record_throttle()
+
+            self._set_worker_state(
+                worker_idx,
+                status=normalized.status,
+                job_id=job_id,
+                current_track=normalized.current_track,
+                phase=normalized.phase or normalized.status,
+                latency_state=normalized.latency_state,
+                latency_label=normalized.latency_label or "Normal",
+                speed_bps=normalized.speed_bps,
+                last_heartbeat_at=normalized.last_heartbeat_at,
+                message=normalized.message,
+            )
             with self._lock:
                 current = self._jobs.get(job_id)
                 if current is None or current.status in TERMINAL_STATUSES:
                     return
                 if normalized.status != current.status:
-                    updated = current.transition(normalized.status, progress=normalized)
+                    try:
+                        updated = current.transition(normalized.status, progress=normalized)
+                    except Exception:
+                        updated = replace(current, progress=normalized)
                 else:
                     updated = replace(current, progress=normalized)
                 self._jobs[job_id] = updated
             self._event_bus.publish(job_id, "progress", normalized.to_dict())
 
         try:
-            manifest = self._downloader.download(
-                job.request,
-                staging_dir,
-                archive_path,
-                on_progress,
-                cancel_ev.is_set,
-            )
+            manifest: DownloadManifest | None = None
+            last_exc: Exception | None = None
+            max_attempts = 3
+            for attempt in range(1, max_attempts + 1):
+                if cancel_ev.is_set():
+                    raise CancelledDownloadError("Cancelled before attempt")
+                try:
+                    manifest = self._downloader.download(
+                        job.request,
+                        staging_dir,
+                        archive_path,
+                        on_progress,
+                        cancel_ev.is_set,
+                    )
+                    break
+                except CancelledDownloadError:
+                    raise
+                except Exception as exc:
+                    last_exc = exc
+                    err_str = str(exc) or exc.__class__.__name__
+                    category = classify_error(err_str)
+                    if category == "HTTP_429" or "throttl" in err_str.lower():
+                        self._circuit_breaker.record_throttle()
+
+                    lat_state = "STALLED" if category == "STALLED_HEARTBEAT" else "ERROR"
+                    self._update_queue_item(
+                        job_id,
+                        attempts=attempt,
+                        error_category=category,
+                        error_detail=err_str[:500],
+                        latency_state=lat_state,
+                    )
+                    if attempt < max_attempts and not cancel_ev.is_set():
+                        self._set_worker_state(
+                            worker_idx,
+                            status="retrying",
+                            job_id=job_id,
+                            latency_state=lat_state,
+                            latency_label="Atascado · Reintentando",
+                            message=f"Atascado · Reintentando ({attempt}/{max_attempts})",
+                        )
+                        self._event_bus.publish(
+                            job_id,
+                            "progress",
+                            ProgressSnapshot(
+                                job_id=job_id,
+                                status="downloading",
+                                progress=0.0,
+                                message=f"Atascado · Reintentando ({attempt}/{max_attempts}): {err_str}",
+                                latency_state=lat_state,
+                                latency_label="Atascado · Reintentando",
+                                last_heartbeat_at=time.time(),
+                            ).to_dict(),
+                        )
+                        time.sleep(0.02)
+                        continue
+                    self._update_queue_item(
+                        job_id,
+                        status="QUARANTINE",
+                        attempts=attempt,
+                        error_category=category,
+                        error_detail=err_str[:500],
+                        latency_state="ERROR",
+                    )
+                    raise
+
+            assert manifest is not None
 
             if cancel_ev.is_set():
                 raise CancelledDownloadError("Cancelled after download")
@@ -320,6 +660,30 @@ class JobManager:
                 if promoted:
                     self._write_playlist_m3u(promoted, job.request.dest_dir)
             self._fs.cleanup_dir(staging_dir)
+
+            total_ms = round((time.monotonic() - job_start_mono) * 1000.0, 1)
+            self._circuit_breaker.record_success()
+            self._update_queue_item(
+                job_id,
+                status="COMPLETED",
+                t_extract_ms=last_timings["t_extract_ms"],
+                t_download_ms=last_timings["t_download_ms"] or total_ms,
+                t_ffmpeg_ms=last_timings["t_ffmpeg_ms"],
+                total_ms=total_ms,
+                latency_state="HEALTHY",
+            )
+            for failed_item in manifest.failed:
+                f_id = str(failed_item.get("id") or "")
+                f_reason = str(failed_item.get("reason") or "Track failed")
+                if f_id:
+                    self._update_queue_item(
+                        job_id,
+                        video_id=f_id,
+                        status="QUARANTINE",
+                        error_category=classify_error(f_reason),
+                        error_detail=f_reason[:500],
+                        latency_state="ERROR",
+                    )
 
             final_snap = ProgressSnapshot(
                 job_id=job_id,

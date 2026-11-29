@@ -26,6 +26,16 @@
       </div>
       <div class="hero-actions">
         <button
+          id="engine-health-pill"
+          type="button"
+          class="status-pill engine-health-pill is-healthy"
+          title="Salud del motor de descargas"
+        >
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>Salud del motor: <strong id="engine-health-label">Normal</strong></span>
+          <span id="engine-health-metrics" class="engine-health-metrics">0.0 s/pista · 0.0 pistas/min · ETA --</span>
+        </button>
+        <button
           id="backend-status"
           type="button"
           class="status-pill is-checking"
@@ -71,6 +81,7 @@
         <span>Biblioteca</span>
         <span id="library-count-badge" class="badge">0</span>
       </button>
+      <button id="tab-telemetry" type="button" class="view-tab" aria-selected="false">Telemetría</button>
     </nav>
 
     <div id="downloader-workspace" class="downloader-workspace">
@@ -192,6 +203,7 @@
             <strong id="track-title">Preparando descarga...</strong>
             <div class="progress-subrow">
               <span id="job-status" class="badge">pending</span>
+              <span id="track-latency-badge" class="badge badge-latency is-healthy">Normal</span>
               <span id="processing-engine" class="badge badge-engine">Motor: ffmpeg / recodificación</span>
               <span id="progress-message" class="sub"></span>
             </div>
@@ -250,6 +262,10 @@
           <button id="library-refresh-btn" type="button" class="btn-secondary btn-xs">Actualizar</button>
         </div>
       </div>
+      <div id="library-queue-section" class="library-queue-section" hidden>
+        <h3 class="sub">Cola persistida / En proceso</h3>
+        <ul id="library-queue-list" class="library-queue-list"></ul>
+      </div>
       <div id="library-playlists-grid" class="library-playlists-grid"></div>
       <div class="library-filters">
         <input id="library-search" type="search" placeholder="Buscar por nombre o carpeta..." aria-label="Buscar en biblioteca" />
@@ -264,6 +280,78 @@
         </select>
       </div>
       <ul id="library-list" class="library-list"></ul>
+    </section>
+
+    <section id="telemetry-card" class="card" hidden>
+      <div class="section-header">
+        <div>
+          <h2>Telemetría y Diagnóstico</h2>
+          <span class="sub">Latencia, rendimiento del motor, cuarentena y estado del entorno</span>
+        </div>
+        <div class="section-header-actions">
+          <button id="copy-telemetry-report-btn" type="button" class="btn-secondary btn-xs">Copiar reporte técnico</button>
+          <button id="telemetry-refresh-btn" type="button" class="btn-secondary btn-xs">Actualizar</button>
+        </div>
+      </div>
+
+      <div class="telemetry-kpis">
+        <div class="kpi-card">
+          <span class="kpi-label">Tiempo promedio / pista</span>
+          <strong id="kpi-avg-track" class="kpi-value">0.0 s</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Red vs. FFmpeg</span>
+          <strong id="kpi-breakdown" class="kpi-value">0 ms / 0 ms</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Velocidad</span>
+          <strong id="kpi-tpm" class="kpi-value">0.0 pistas/min</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Tasa de éxito</span>
+          <strong id="kpi-success-rate" class="kpi-value">100%</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">En cuarentena</span>
+          <strong id="kpi-quarantine" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Circuit Breaker</span>
+          <strong id="kpi-circuit-breaker" class="kpi-value">CLOSED</strong>
+        </div>
+      </div>
+
+      <div class="telemetry-grid">
+        <div class="telemetry-panel">
+          <h3>Principales causas de falla</h3>
+          <table class="telemetry-table">
+            <thead>
+              <tr>
+                <th>Categoría</th>
+                <th>Conteo</th>
+                <th>Último detalle</th>
+              </tr>
+            </thead>
+            <tbody id="failure-causes-body">
+              <tr><td colspan="3" class="sub">Sin fallas registradas</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="telemetry-panel">
+          <h3>Estado del entorno</h3>
+          <ul class="env-diag-list">
+            <li><span>yt-dlp:</span> <strong id="diag-ytdlp-version">--</strong></li>
+            <li><span>FFmpeg:</span> <strong id="diag-ffmpeg-status">--</strong></li>
+            <li><span>Espacio libre en disco:</span> <strong id="diag-disk-free">--</strong></li>
+          </ul>
+        </div>
+      </div>
+
+      <details id="worker-live-log-details" class="worker-live-log-details">
+        <summary>Log en vivo de workers</summary>
+        <ul id="worker-live-log" class="worker-live-log"></ul>
+      </details>
     </section>
   </main>
 

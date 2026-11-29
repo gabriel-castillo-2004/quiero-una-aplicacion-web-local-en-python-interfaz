@@ -58,6 +58,12 @@ class TrackResult:
     file_path: str | None = None
     reason: str | None = None
     url: str | None = None
+    t_extract_ms: float = 0.0
+    t_download_ms: float = 0.0
+    t_ffmpeg_ms: float = 0.0
+    total_ms: float = 0.0
+    error_category: str | None = None
+    error_detail: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -67,6 +73,12 @@ class TrackResult:
             "file_path": self.file_path,
             "reason": self.reason,
             "url": self.url,
+            "t_extract_ms": self.t_extract_ms,
+            "t_download_ms": self.t_download_ms,
+            "t_ffmpeg_ms": self.t_ffmpeg_ms,
+            "total_ms": self.total_ms,
+            "error_category": self.error_category,
+            "error_detail": self.error_detail,
         }
 
 
@@ -102,6 +114,14 @@ class ProgressSnapshot:
     skipped_count: int = 0
     failed_count: int = 0
     error: str | None = None
+    latency_state: str = "HEALTHY"
+    latency_label: str = ""
+    speed_bps: float | None = None
+    last_heartbeat_at: float | None = None
+    phase: str | None = None
+    t_extract_ms: float = 0.0
+    t_download_ms: float = 0.0
+    t_ffmpeg_ms: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -115,6 +135,14 @@ class ProgressSnapshot:
             "skipped_count": self.skipped_count,
             "failed_count": self.failed_count,
             "error": self.error,
+            "latency_state": self.latency_state,
+            "latency_label": self.latency_label,
+            "speed_bps": self.speed_bps,
+            "last_heartbeat_at": self.last_heartbeat_at,
+            "phase": self.phase,
+            "t_extract_ms": self.t_extract_ms,
+            "t_download_ms": self.t_download_ms,
+            "t_ffmpeg_ms": self.t_ffmpeg_ms,
         }
 
 
