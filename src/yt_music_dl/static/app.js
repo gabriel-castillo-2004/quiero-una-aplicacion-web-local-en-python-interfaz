@@ -10,6 +10,7 @@ const formatQualitySelect = document.getElementById('format-quality-select');
 const concurrencySelect = document.getElementById('concurrency-select');
 const skipDuplicatesCheckbox = document.getElementById('skip-duplicates-checkbox');
 const normalizeCheckbox = document.getElementById('normalize-audio-checkbox');
+const braveCookiesCheckbox = document.getElementById('brave-cookies-checkbox');
 const submitBtn = document.getElementById('submit-btn');
 const cancelBtn = document.getElementById('cancel-btn');
 const openFolderBtn = document.getElementById('open-folder-btn');
@@ -79,6 +80,7 @@ const kpiBreakdown = document.getElementById('kpi-breakdown');
 const kpiTpm = document.getElementById('kpi-tpm');
 const kpiSuccessRate = document.getElementById('kpi-success-rate');
 const kpiQuarantine = document.getElementById('kpi-quarantine');
+const retryQuarantineBtn = document.getElementById('retry-quarantine-btn');
 const kpiCircuitBreaker = document.getElementById('kpi-circuit-breaker');
 const failureCausesBody = document.getElementById('failure-causes-body');
 const diagYtdlpVersion = document.getElementById('diag-ytdlp-version');
@@ -2153,6 +2155,9 @@ async function loadTelemetry() {
     if (kpiQuarantine) {
       kpiQuarantine.textContent = String(data.quarantine_count ?? 0);
     }
+    if (retryQuarantineBtn) {
+      retryQuarantineBtn.disabled = Number(data.quarantine_count ?? 0) === 0;
+    }
     if (kpiCircuitBreaker) {
       const cb = data.circuit_breaker || {};
       const cd = Number(cb.cooldown_remaining_s || 0);
@@ -2237,6 +2242,34 @@ if (telemetryRefreshBtn) {
   telemetryRefreshBtn.addEventListener('click', () => {
     loadTelemetry();
     loadDiagnostics();
+  });
+}
+if (retryQuarantineBtn) {
+  retryQuarantineBtn.addEventListener('click', async () => {
+    setButtonLoading(retryQuarantineBtn, true, 'Reintentando...');
+    try {
+      const destDir = destInput ? destInput.value.trim() : '';
+      const { format, quality } = parseFormatQuality();
+      const res = await fetch('/api/telemetry/retry-quarantine', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken,
+        },
+        body: JSON.stringify({
+          dest_dir: destDir,
+          format,
+          quality,
+          use_brave_cookies: braveCookiesCheckbox ? braveCookiesCheckbox.checked : false,
+        }),
+      });
+      if (res.ok) {
+        await loadTelemetry();
+      }
+    } catch (_) {
+    } finally {
+      setButtonLoading(retryQuarantineBtn, false);
+    }
   });
 }
 if (copyTelemetryReportBtn) {
@@ -2406,6 +2439,7 @@ form.addEventListener('submit', async (e) => {
       concurrency,
       skip_duplicates: skipDuplicatesCheckbox ? skipDuplicatesCheckbox.checked : false,
       normalize: normalizeCheckbox ? normalizeCheckbox.checked : false,
+      use_brave_cookies: braveCookiesCheckbox ? braveCookiesCheckbox.checked : false,
     };
     if (previewSource && !previewSource.loading && !previewSource.error) {
       if (previewSource.is_playlist && previewSource.title) {

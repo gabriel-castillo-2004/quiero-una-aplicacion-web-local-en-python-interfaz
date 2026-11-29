@@ -297,6 +297,36 @@ def create_app(
             }
         return jsonify(data), 200
 
+    @app.post("/api/telemetry/retry-quarantine")
+    def retry_quarantine() -> tuple[Response, int]:
+        payload: dict[str, Any] = request.get_json(silent=True) or {}
+        raw_dest = str(payload.get("dest_dir") or "").strip()
+        dest_path: Path | None = None
+        if raw_dest:
+            try:
+                dest_path = validate_destination_dir(raw_dest, fs)
+            except ValidationError as exc:
+                return jsonify({"error": str(exc)}), 400
+
+        raw_format = str(payload.get("format", "mp3")).lower()
+        if raw_format not in ALLOWED_AUDIO_FORMATS:
+            raw_format = "mp3"
+        raw_quality = str(payload.get("quality", "192")).lower()
+        if raw_quality not in {"320", "192", "best"}:
+            raw_quality = "192"
+        use_brave_cookies = bool(payload.get("use_brave_cookies", False))
+
+        retry_fn = getattr(job_manager, "retry_quarantined", None)
+        if not callable(retry_fn):
+            return jsonify({"retried_count": 0, "job_ids": []}), 200
+        result = retry_fn(
+            dest_dir=dest_path,
+            audio_format=cast(AudioFormat, raw_format),
+            quality=raw_quality,
+            use_brave_cookies=use_brave_cookies,
+        )
+        return jsonify(result), 200
+
     @app.get("/api/health/diagnostics")
     def health_diagnostics() -> tuple[Response, int]:
         ffmpeg_info = preflight.check_ffmpeg()
@@ -634,6 +664,7 @@ def create_app(
 
         skip_duplicates = bool(payload.get("skip_duplicates", False))
         normalize = bool(payload.get("normalize", False))
+        use_brave_cookies = bool(payload.get("use_brave_cookies", False))
         raw_concurrency = payload.get("concurrency", 1)
         if (
             isinstance(raw_concurrency, bool)
@@ -652,6 +683,7 @@ def create_app(
                             "index": entry.get("index"),
                             "id": entry.get("id"),
                             "title": entry.get("title"),
+                            "artist": entry.get("artist"),
                             "url": entry.get("url"),
                         }
                     )
@@ -669,6 +701,7 @@ def create_app(
             concurrency=raw_concurrency,
             normalize=normalize,
             track_metadata=tuple(track_metadata),
+            use_brave_cookies=use_brave_cookies,
         )
         if is_pl and hasattr(job_manager, "save_playlist_meta"):
             pl_title = str(payload.get("playlist_title") or "").strip()

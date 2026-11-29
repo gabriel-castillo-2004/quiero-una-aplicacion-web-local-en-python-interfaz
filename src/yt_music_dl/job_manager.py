@@ -7,7 +7,7 @@ from pathlib import Path
 import queue
 import threading
 import time
-from typing import Any
+from typing import Any, cast
 import uuid
 
 from yt_music_dl.adapters.ytdlp_adapter import (
@@ -16,13 +16,16 @@ from yt_music_dl.adapters.ytdlp_adapter import (
     classify_error,
 )
 from yt_music_dl.models import (
+    ALLOWED_AUDIO_FORMATS,
     TERMINAL_STATUSES,
+    AudioFormat,
     DownloadManifest,
     DownloadRequest,
     JobState,
     ProgressSnapshot,
 )
 from yt_music_dl.ports import DownloaderPort, EventBusPort, FileSystemPort, PersistencePort
+from yt_music_dl.validation import is_playlist_url
 
 AUDIO_EXTENSIONS = frozenset(
     {".mp3", ".m4a", ".webm", ".opus", ".ogg", ".aac", ".flac", ".wav", ".mp4"}
@@ -406,6 +409,65 @@ class JobManager:
         if existing.status not in TERMINAL_STATUSES:
             raise ValueError(f"Job {job_id} is still active ({existing.status}).")
         return self.submit_job(existing.request)
+
+    def retry_quarantined(
+        self,
+        *,
+        dest_dir: Path | None = None,
+        audio_format: AudioFormat = "mp3",
+        quality: str = "192",
+        use_brave_cookies: bool = False,
+    ) -> dict[str, Any]:
+        """Reset QUARANTINE queue items to PENDING and re-queue them without duplicating completed tracks."""
+        if self._store is None or not hasattr(self._store, "reset_quarantined_to_pending"):
+            return {"retried_count": 0, "job_ids": []}
+
+        with self._store_lock:
+            quarantined_items = list(self._store.reset_quarantined_to_pending())
+
+        if not quarantined_items:
+            return {"retried_count": 0, "job_ids": []}
+
+        job_ids: list[str] = []
+        for item in quarantined_items:
+            item_url = str(item.get("url") or "").strip()
+            if not item_url:
+                continue
+            raw_dest = str(item.get("dest_dir") or "").strip()
+            item_dest = (
+                dest_dir
+                if dest_dir is not None
+                else (Path(raw_dest) if raw_dest else self._fs.default_music_dir())
+            )
+            raw_fmt = str(item.get("audio_format") or audio_format).strip().lower()
+            item_fmt = cast(
+                AudioFormat,
+                raw_fmt if raw_fmt in ALLOWED_AUDIO_FORMATS else audio_format,
+            )
+            t_idx = int(item.get("track_index") or 1)
+            v_id = str(item.get("video_id") or "")
+            t_title = str(item.get("title") or f"Pista {t_idx}")
+            req = DownloadRequest(
+                url=item_url,
+                dest_dir=item_dest,
+                audio_format=item_fmt,
+                is_playlist=is_playlist_url(item_url),
+                quality=quality,
+                skip_duplicates=True,
+                use_brave_cookies=use_brave_cookies,
+                track_metadata=(
+                    {
+                        "index": t_idx,
+                        "id": v_id,
+                        "title": t_title,
+                        "url": item_url,
+                    },
+                ),
+            )
+            job = self.submit_job(req)
+            job_ids.append(job.job_id)
+
+        return {"retried_count": len(quarantined_items), "job_ids": job_ids}
 
     def cancel_job(self, job_id: str) -> bool:
         """Request cooperative cancellation of a job. Returns False if not found."""

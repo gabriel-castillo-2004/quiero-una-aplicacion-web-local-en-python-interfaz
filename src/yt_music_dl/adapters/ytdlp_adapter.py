@@ -104,6 +104,25 @@ _BOT_OR_403_MARKERS = (
     "sign in to confirm",
 )
 
+_COOKIE_LOCK_MARKERS = (
+    "cookie",
+    "could not copy",
+    "database is locked",
+    "permission",
+    "sqlite",
+    "dpapi",
+    "keyring",
+    "brave",
+)
+
+
+def _is_cookie_lock_error(exc: Exception) -> bool:
+    """Return True when yt-dlp failed to read browser cookies (e.g., Brave DB locked)."""
+    if isinstance(exc, PermissionError):
+        return True
+    lower = str(exc).lower()
+    return any(marker in lower for marker in _COOKIE_LOCK_MARKERS)
+
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _YTDLP_ID_ERR_RE = re.compile(r"\[youtube(?:[:\w]+)?\]\s+([A-Za-z0-9_-]{6,}):\s*(.+)")
 
@@ -314,6 +333,8 @@ def build_ytdlp_options(
         opts["logger"] = logger
     if extractor_args is not None:
         opts["extractor_args"] = extractor_args
+    if getattr(request, "use_brave_cookies", False):
+        opts["cookiesfrombrowser"] = ("brave",)
     if request.is_playlist and request.selected_tracks:
         opts["playlist_items"] = ",".join(str(idx) for idx in request.selected_tracks)
     if getattr(request, "normalize", False) and request.audio_format in {"mp3", "m4a"}:
@@ -554,6 +575,7 @@ class YtDlpAdapter:
         info: Any = None
         current_opts = dict(opts)
         used_fallback_client = False
+        used_cookie_fallback = False
         attempt = 0
         try:
             while True:
@@ -594,6 +616,18 @@ class YtDlpAdapter:
                     raise FatalDownloadError(str(exc)) from exc
                 except Exception as exc:
                     msg = str(exc)
+                    if (
+                        current_opts.get("cookiesfrombrowser") is not None
+                        and _is_cookie_lock_error(exc)
+                        and not used_cookie_fallback
+                    ):
+                        used_cookie_fallback = True
+                        opts.pop("cookiesfrombrowser", None)
+                        current_opts = {
+                            k: v for k, v in current_opts.items() if k != "cookiesfrombrowser"
+                        }
+                        capture_logger.reset()
+                        continue
                     if _is_bot_or_403_error(msg) and not used_fallback_client:
                         used_fallback_client = True
                         capture_logger.reset()
@@ -626,6 +660,10 @@ class YtDlpAdapter:
 
         entries = info.get("entries") if isinstance(info, dict) else None
         if entries is not None:
+            playlist_folder = (
+                clean_track_title(str(info.get("title") or ""))
+                or str(info.get("title") or "Playlist")
+            )
             for idx, entry in enumerate(entries, start=1):
                 orig_index = (
                     request.selected_tracks[idx - 1]
@@ -643,6 +681,41 @@ class YtDlpAdapter:
                         or capture_logger.last_error
                         or "Video unavailable or private"
                     )
+                    if (
+                        classify_error(reason) == "UNAVAILABLE_VIDEO"
+                        and not _is_bot_or_403_error(reason)
+                        and real_title
+                        and not real_title.startswith("Pista ")
+                        and not is_cancelled()
+                    ):
+                        rescued = self._rescue_unavailable_track(
+                            meta=meta,
+                            real_title=real_title,
+                            orig_index=orig_index,
+                            playlist_folder=playlist_folder,
+                            playlist_id=info.get("id"),
+                            staging_dir=staging_dir,
+                            base_opts=opts,
+                        )
+                        if rescued is not None:
+                            rescued_vid = str(rescued.get("id") or err_id)
+                            rescued_title = (
+                                clean_track_title(str(rescued.get("title") or real_title))
+                                or real_title
+                            )
+                            rescued_url = (
+                                rescued.get("webpage_url") or rescued.get("url") or track_url
+                            )
+                            downloaded.append(rescued_title)
+                            tracks.append(
+                                TrackResult(
+                                    track_id=rescued_vid,
+                                    title=rescued_title,
+                                    status="downloaded",
+                                    url=str(rescued_url) if rescued_url else None,
+                                )
+                            )
+                            continue
                     failed.append({"id": err_id, "title": real_title, "reason": reason})
                     tracks.append(
                         TrackResult(
@@ -785,6 +858,7 @@ class YtDlpAdapter:
                         "index": idx,
                         "id": entry_id,
                         "title": clean_track_title(str(entry.get("title") or f"Pista {idx}")) or f"Pista {idx}",
+                        "artist": str(entry.get("artist") or entry.get("uploader") or entry.get("channel") or ""),
                         "url": entry_url,
                         "duration": entry.get("duration"),
                         "thumbnail": entry_thumb,
@@ -816,6 +890,68 @@ class YtDlpAdapter:
                     self._preview_cache.popitem(last=False)
 
         return result
+
+    def _rescue_unavailable_track(
+        self,
+        *,
+        meta: dict[str, Any],
+        real_title: str,
+        orig_index: int,
+        playlist_folder: str,
+        playlist_id: Any = None,
+        staging_dir: Path,
+        base_opts: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Attempt to rescue an UNAVAILABLE_VIDEO track via standard YouTube ytsearch1:."""
+        artist = str(
+            meta.get("artist") or meta.get("uploader") or meta.get("channel") or ""
+        ).strip()
+        query = f"{artist} - {real_title} audio" if artist else f"{real_title} audio"
+        search_url = f"ytsearch1:{query}"
+
+        search_opts = {
+            k: v
+            for k, v in base_opts.items()
+            if k not in {"playlist_items", "ignoreerrors"}
+        }
+        search_opts["noplaylist"] = True
+        search_opts["ignoreerrors"] = False
+        search_opts["outtmpl"] = str(
+            staging_dir / playlist_folder / f"{orig_index:02d} - %(title)s.%(ext)s"
+        )
+
+        for use_cookies in (True, False):
+            attempt_opts = dict(search_opts)
+            if not use_cookies:
+                attempt_opts.pop("cookiesfrombrowser", None)
+            try:
+                with self._ydl_factory(attempt_opts) as ydl:
+                    search_info = ydl.extract_info(search_url, download=True)
+            except CancelledDownloadError:
+                raise
+            except Exception as exc:
+                if (
+                    use_cookies
+                    and attempt_opts.get("cookiesfrombrowser") is not None
+                    and _is_cookie_lock_error(exc)
+                ):
+                    continue
+                return None
+
+            if not isinstance(search_info, dict):
+                return None
+            if playlist_id and search_info.get("id") == playlist_id:
+                return None
+            search_entries = search_info.get("entries")
+            if isinstance(search_entries, list):
+                for item in search_entries:
+                    if isinstance(item, dict):
+                        return item
+                return None
+            if search_info.get("id"):
+                return search_info
+            return None
+        return None
 
     @staticmethod
     def _read_archive_ids(archive_path: Path) -> set[str]:
