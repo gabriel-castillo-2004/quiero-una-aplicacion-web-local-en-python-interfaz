@@ -561,8 +561,10 @@ def create_app(
         if not files:
             return jsonify({"error": "No audio files available for ZIP"}), 404
 
+        include_m3u = request.args.get("include_m3u") == "1"
         buffer = io.BytesIO()
         dest_dir = job.request.dest_dir.resolve()
+        added_arcnames: set[str] = set()
         with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_STORED) as zf:
             for file_path in files:
                 resolved = file_path.resolve()
@@ -571,6 +573,27 @@ def create_app(
                 except ValueError:
                     arcname = file_path.name
                 zf.write(resolved, arcname=arcname)
+                added_arcnames.add(arcname.replace("\\", "/"))
+
+            if include_m3u and job.request.is_playlist:
+                folders: dict[Path, list[Path]] = {}
+                for file_path in files:
+                    folders.setdefault(file_path.parent, []).append(file_path)
+                for folder, folder_files in folders.items():
+                    if folder.resolve() == dest_dir:
+                        continue
+                    m3u_path = folder / f"{folder.name}.m3u"
+                    try:
+                        m3u_arcname = str(m3u_path.resolve().relative_to(dest_dir))
+                    except ValueError:
+                        m3u_arcname = m3u_path.name
+                    if m3u_arcname.replace("\\", "/") in added_arcnames:
+                        continue
+                    if m3u_path.is_file():
+                        zf.write(m3u_path.resolve(), arcname=m3u_arcname)
+                    else:
+                        m3u_content = "\n".join(["#EXTM3U", *(f.name for f in folder_files)]) + "\n"
+                        zf.writestr(m3u_arcname, m3u_content.encode("utf-8"))
         buffer.seek(0)
 
         first_parent = files[0].parent.name

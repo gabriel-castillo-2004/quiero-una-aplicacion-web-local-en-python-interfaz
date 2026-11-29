@@ -263,6 +263,9 @@ class JobManager:
 
             with self._archive_lock:
                 promoted = self._promote_staged_audio(staging_dir, job.request.dest_dir)
+                if job.request.is_playlist and promoted:
+                    self._write_playlist_m3u(promoted, job.request.dest_dir)
+            self._fs.cleanup_dir(staging_dir)
 
             final_snap = ProgressSnapshot(
                 job_id=job_id,
@@ -363,6 +366,22 @@ class JobManager:
             target = self._fs.promote_file(candidate, dest_dir, relative_path=rel)
             promoted.append(target)
         return promoted
+
+    @staticmethod
+    def _write_playlist_m3u(promoted: list[Path], dest_dir: Path) -> None:
+        """Write an M3U playlist file with relative track paths inside each playlist subfolder."""
+        resolved_dest = dest_dir.resolve()
+        by_folder: dict[Path, list[Path]] = {}
+        for track_path in promoted:
+            parent = track_path.parent
+            if parent.resolve() == resolved_dest:
+                continue
+            by_folder.setdefault(parent, []).append(track_path)
+        for folder, tracks in by_folder.items():
+            m3u_name = f"{folder.name}.m3u"
+            m3u_path = folder / m3u_name
+            lines = ["#EXTM3U", *(t.name for t in tracks)]
+            m3u_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def _transition_and_publish(
         self,
