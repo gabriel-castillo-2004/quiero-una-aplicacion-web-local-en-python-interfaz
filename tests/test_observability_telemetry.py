@@ -577,3 +577,95 @@ def test_telemetry_records_phase_timings_and_engine_health(tmp_path: Path) -> No
     for key in ("state", "label", "avg_track_s", "tracks_per_min", "eta_seconds"):
         assert key in eh, f"Missing engine_health key: {key}"
 
+
+def test_telemetry_excludes_instantaneous_skipped_tracks_from_speed_metrics(tmp_path: Path) -> None:
+    app, persistence, _, _ = _make_test_app(tmp_path)
+    client = app.test_client()
+
+    persistence.enqueue_items(
+        "job-skip-only",
+        [
+            {"url": "https://www.youtube.com/watch?v=skip0000001", "title": "Skipped 1"},
+            {"url": "https://www.youtube.com/watch?v=skip0000002", "title": "Skipped 2"},
+        ],
+    )
+    persistence.update_queue_item(
+        "job-skip-only",
+        status="COMPLETED",
+        t_extract_ms=0.0,
+        t_download_ms=0.0,
+        t_ffmpeg_ms=0.0,
+        total_ms=0.0,
+    )
+
+    summary_only_skipped = persistence.get_telemetry_summary()
+    assert summary_only_skipped["avg_track_ms"] == 0.0
+    assert summary_only_skipped["tracks_per_min"] == 0.0
+
+    persistence.enqueue_items(
+        "job-real-track",
+        [{"url": "https://www.youtube.com/watch?v=real0000001", "title": "Real Track"}],
+    )
+    persistence.update_queue_item(
+        "job-real-track",
+        status="COMPLETED",
+        t_extract_ms=500.0,
+        t_download_ms=3500.0,
+        t_ffmpeg_ms=2000.0,
+        total_ms=6000.0,
+    )
+
+    summary_with_real = persistence.get_telemetry_summary()
+    assert summary_with_real["avg_track_ms"] == 6000.0
+    assert summary_with_real["tracks_per_min"] == 10.0
+
+    telemetry = client.get("/api/telemetry").get_json()
+    assert telemetry["engine_health"]["avg_track_s"] == 6.0
+    assert telemetry["engine_health"]["tracks_per_min"] == 10.0
+
+
+def test_circuit_breaker_cooldown_reports_amber_enfriamiento_youtube(tmp_path: Path) -> None:
+    app, _, manager, _ = _make_test_app(tmp_path)
+    client = app.test_client()
+
+    manager._circuit_breaker.record_throttle()
+    manager._circuit_breaker.record_throttle()
+    manager._circuit_breaker.record_throttle()
+
+    telemetry = client.get("/api/telemetry").get_json()
+    assert telemetry["circuit_breaker"]["state"] == "OPEN"
+    assert telemetry["circuit_breaker"]["cooldown_remaining_s"] > 0
+
+    eh = telemetry["engine_health"]
+    assert eh["state"] != "STALLED"
+    assert "Enfriamiento YouTube" in eh["label"]
+    assert "Atascado" not in eh["label"]
+
+
+def test_ui_clean_tabs_collapsible_queue_and_cooldown_pill(tmp_path: Path) -> None:
+    app, _, _, _ = _make_test_app(tmp_path)
+    client = app.test_client()
+
+    html = client.get("/").get_data(as_text=True)
+    js = client.get("/static/app.js").get_data(as_text=True)
+    css = client.get("/static/styles.css").get_data(as_text=True)
+
+    # 1. Clean tab navigation: progress card hidden when switching away from Descargas
+    assert "progressCard.hidden = true" in js
+    assert (
+        ("display: none !important" in css and "[hidden]" in css)
+        or "progress-card[hidden]" in css
+        or "progressCard.classList.remove('visible')" in js
+    )
+
+    # 2. Collapsible persisted queue in Biblioteca by default
+    assert "library-queue-section" in html
+    assert "library-queue-list" in html
+    assert "pistas pendientes en cola" in js
+    assert "Mostrar" in js and "Ocultar" in js
+
+    # 3. Cooldown pill label and retry button hidden while active
+    assert "Enfriamiento YouTube" in js
+    assert "retryBtn.hidden = true" in js
+
+

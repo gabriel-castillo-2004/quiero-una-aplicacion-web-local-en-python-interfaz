@@ -193,3 +193,73 @@ def test_library_ui_includes_library_panel_and_html5_audio_player(tmp_path: Path
         assert "biblioteca" in html.lower() or "library" in html.lower()
     finally:
         manager.shutdown()
+
+
+def test_enqueuing_playlist_immediately_creates_library_card(tmp_path: Path) -> None:
+    import threading
+    from yt_music_dl.adapters.sqlite_adapter import SqlitePersistenceAdapter
+    from yt_music_dl.models import DownloadManifest, TrackResult
+
+    release_event = threading.Event()
+
+    class _BlockingDownloader:
+        def download(self, request, staging_dir, archive_path, on_progress, is_cancelled):
+            release_event.wait(timeout=3.0)
+            return DownloadManifest(downloaded=(), tracks=())
+
+    music_dir = tmp_path / "downloads"
+    music_dir.mkdir(parents=True, exist_ok=True)
+    fs = _ScopedFSAdapter(music_dir)
+    event_bus = InMemoryEventBus()
+    store = SqlitePersistenceAdapter(tmp_path / "library_immediate.db")
+    manager = JobManager(
+        downloader=_BlockingDownloader(),
+        fs=fs,
+        event_bus=event_bus,
+        store=store,
+        staging_root=tmp_path / "staging",
+    )
+    app = create_app(
+        job_manager=manager,
+        event_bus=event_bus,
+        fs=fs,
+        preflight=_FakePreflight(),
+        csrf_token="library-test-csrf",
+    )
+    app.config["TESTING"] = True
+
+    try:
+        client = app.test_client()
+        post_resp = client.post(
+            "/api/jobs",
+            headers={"X-CSRF-Token": "library-test-csrf"},
+            json={
+                "url": "https://music.youtube.com/playlist?list=PLimmediate12345",
+                "dest_dir": str(music_dir),
+                "format": "mp3",
+                "quality": "192",
+                "playlist_title": "Playlist Inmediata",
+                "thumbnail_url": "https://i.ytimg.com/vi/imm123/hqdefault.jpg",
+                "tracks": [
+                    {"index": 1, "id": "t1", "title": "Song 1"},
+                    {"index": 2, "id": "t2", "title": "Song 2"},
+                    {"index": 3, "id": "t3", "title": "Song 3"},
+                ],
+            },
+        )
+        assert post_resp.status_code == 201
+
+        lib_resp = client.get("/api/library")
+        assert lib_resp.status_code == 200
+        lib_data = lib_resp.get_json()
+        playlists = lib_data.get("playlists", [])
+        matching = [p for p in playlists if p.get("name") == "Playlist Inmediata"]
+        assert len(matching) == 1
+        card = matching[0]
+        assert card["downloaded_count"] == 0
+        assert card["expected_count"] == 3
+        assert card["thumbnail_url"] == "https://i.ytimg.com/vi/imm123/hqdefault.jpg"
+    finally:
+        release_event.set()
+        manager.shutdown()
+
