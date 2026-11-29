@@ -663,17 +663,30 @@ class JobManager:
                     self._write_playlist_m3u(promoted, job.request.dest_dir)
             self._fs.cleanup_dir(staging_dir)
 
-            total_ms = round((time.monotonic() - job_start_mono) * 1000.0, 1)
+            downloaded_count = len(manifest.downloaded)
+            raw_total_ms = round((time.monotonic() - job_start_mono) * 1000.0, 1)
             self._circuit_breaker.record_success()
-            self._update_queue_item(
-                job_id,
-                status="COMPLETED",
-                t_extract_ms=last_timings["t_extract_ms"],
-                t_download_ms=last_timings["t_download_ms"] or total_ms,
-                t_ffmpeg_ms=last_timings["t_ffmpeg_ms"],
-                total_ms=total_ms,
-                latency_state="HEALTHY",
-            )
+            if downloaded_count > 0:
+                per_track_total_ms = round(raw_total_ms / downloaded_count, 1)
+                self._update_queue_item(
+                    job_id,
+                    status="COMPLETED",
+                    t_extract_ms=last_timings["t_extract_ms"],
+                    t_download_ms=last_timings["t_download_ms"] or per_track_total_ms,
+                    t_ffmpeg_ms=last_timings["t_ffmpeg_ms"],
+                    total_ms=per_track_total_ms,
+                    latency_state="HEALTHY",
+                )
+            else:
+                self._update_queue_item(
+                    job_id,
+                    status="COMPLETED",
+                    t_extract_ms=0.0,
+                    t_download_ms=0.0,
+                    t_ffmpeg_ms=0.0,
+                    total_ms=0.0,
+                    latency_state="HEALTHY",
+                )
             for failed_item in manifest.failed:
                 f_id = str(failed_item.get("id") or "")
                 f_reason = str(failed_item.get("reason") or "Track failed")
