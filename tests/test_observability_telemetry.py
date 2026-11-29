@@ -257,12 +257,17 @@ def test_ui_contains_engine_health_pill_and_telemetry_tab(tmp_path: Path) -> Non
     assert "Salud del motor" in html
     assert "Telemetría" in html
     assert "Principales causas de falla" in html
+    assert "s/pista" in html
+    assert "pistas/min" in html
+    assert "ETA" in html
 
     js = client.get("/static/app.js").get_data(as_text=True)
     assert "/api/telemetry" in js
     assert "/api/health/diagnostics" in js
     assert "Lento / Throttling" in js
     assert "Atascado" in js
+    assert "progressCard.hidden = true" in js
+    assert "retryBtn.hidden = true" in js
 
 
 def test_compute_latency_state_and_classify_error() -> None:
@@ -441,3 +446,134 @@ def test_watchdog_aborts_stalled_download_and_allows_advancing_track(tmp_path: P
     )
     assert manifest.downloaded == ("Long Advancing Track",)
     assert not any(s.latency_state == "STALLED" for s in adv_snapshots)
+
+
+def test_watchdog_updates_heartbeat_on_out_time_ms_postprocessing(tmp_path: Path) -> None:
+    from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter
+
+    class _PostProcYdl:
+        def __init__(self, opts: dict[str, Any]) -> None:
+            self._hooks = opts.get("progress_hooks", [])
+            self._pp_hooks = opts.get("postprocessor_hooks", [])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def extract_info(self, url: str, download: bool = True) -> dict[str, Any]:
+            for hook in self._hooks:
+                hook(
+                    {
+                        "status": "finished",
+                        "downloaded_bytes": 100_000,
+                        "total_bytes": 100_000,
+                        "info_dict": {"id": "pp1", "title": "FFmpeg Track"},
+                    }
+                )
+            for pp_hook in self._pp_hooks:
+                pp_hook({"status": "started", "postprocessor": "FFmpegExtractAudio"})
+            for step in range(1, 5):
+                time.sleep(0.05)
+                for pp_hook in self._pp_hooks:
+                    pp_hook({"status": "processing", "out_time_ms": step * 500_000})
+            for pp_hook in self._pp_hooks:
+                pp_hook({"status": "finished", "postprocessor": "FFmpegExtractAudio"})
+            out = tmp_path / "staging_pp" / "01 - FFmpeg Track.mp3"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"ID3" + b"\x00" * 32)
+            return {"id": "pp1", "title": "FFmpeg Track"}
+
+        def prepare_filename(self, entry: dict[str, Any]) -> str:
+            return str(tmp_path / "staging_pp" / "01 - FFmpeg Track.mp3")
+
+    snapshots: list[ProgressSnapshot] = []
+    dl = YtDlpAdapter(
+        ydl_factory=lambda opts: _PostProcYdl(opts),
+        max_retries=0,
+        backoff_base=0.01,
+        watchdog_timeout_s=0.12,
+    )
+    req = DownloadRequest(
+        url="https://www.youtube.com/watch?v=pp123456789",
+        dest_dir=tmp_path / "music",
+        audio_format="mp3",
+        quality="192",
+    )
+    manifest = dl.download(
+        req,
+        tmp_path / "staging_pp",
+        tmp_path / "archive_pp.txt",
+        snapshots.append,
+        lambda: False,
+    )
+    assert manifest.downloaded == ("FFmpeg Track",)
+    assert not any(s.latency_state == "STALLED" for s in snapshots)
+    assert any(s.last_heartbeat_at is not None for s in snapshots)
+
+
+def test_telemetry_records_phase_timings_and_engine_health(tmp_path: Path) -> None:
+    class _TimedDownloader(_StubDownloader):
+        def download(self, request, staging_dir, archive_path, on_progress, is_cancelled):
+            staging_dir.mkdir(parents=True, exist_ok=True)
+            out_file = staging_dir / "01 - Track One.mp3"
+            out_file.write_bytes(b"ID3" + b"\x00" * 64)
+            on_progress(
+                ProgressSnapshot(
+                    job_id="stub",
+                    status="downloading",
+                    progress=50.0,
+                    current_track="Track One",
+                    message="Descargando",
+                    t_extract_ms=12.5,
+                    t_download_ms=45.0,
+                    t_ffmpeg_ms=18.0,
+                )
+            )
+            return DownloadManifest(
+                downloaded=("vid001",),
+                tracks=(TrackResult(track_id="vid001", title="Track One", status="downloaded", file_path=str(out_file)),),
+            )
+
+    app, _, manager, db_path = _make_test_app(tmp_path, downloader=_TimedDownloader())
+    client = app.test_client()
+
+    dest_dir = tmp_path / "music"
+    dest_dir.mkdir()
+    req = DownloadRequest(
+        url="https://www.youtube.com/watch?v=vid00123456",
+        dest_dir=dest_dir,
+        audio_format="mp3",
+        quality="192",
+    )
+    job = manager.submit_job(req)
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        cur = manager.get_job(job.job_id)
+        if cur is not None and cur.status == "completed":
+            break
+        time.sleep(0.02)
+
+    cur = manager.get_job(job.job_id)
+    assert cur is not None and cur.status == "completed"
+
+    with sqlite3.connect(str(db_path)) as conn:
+        row = conn.execute(
+            "SELECT status, t_extract_ms, t_download_ms, t_ffmpeg_ms, total_ms FROM queue_items WHERE job_id = ?",
+            (job.job_id,),
+        ).fetchone()
+    assert row is not None
+    assert row[0] == "COMPLETED"
+    assert row[1] == 12.5
+    assert row[2] == 45.0
+    assert row[3] == 18.0
+    assert row[4] >= 0.0
+
+    telemetry = client.get("/api/telemetry").get_json()
+    assert "engine_health" in telemetry
+    eh = telemetry["engine_health"]
+    for key in ("state", "label", "avg_track_s", "tracks_per_min", "eta_seconds"):
+        assert key in eh, f"Missing engine_health key: {key}"
+
