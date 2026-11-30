@@ -2593,6 +2593,43 @@ if (retryQuarantineBtn) {
     }
   });
 }
+
+async function handleClearQueue(triggerBtn) {
+  if (!window.confirm('¿Vaciar todas las pistas pendientes y en cuarentena?')) {
+    return;
+  }
+  setButtonLoading(triggerBtn, true, 'Vaciando...');
+  try {
+    const res = await fetch('/api/queue/clear', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({}),
+    });
+    if (res.ok) {
+      queuedPlaylistsState = [];
+      queueTracksState = [];
+      activeQueueFilter = 'all';
+      renderQueuedPlaylists();
+      renderLiveTrackQueue();
+      if (libraryQueueList) libraryQueueList.replaceChildren();
+      if (libraryQueueSection) libraryQueueSection.hidden = true;
+      if (libraryQueueSummary) libraryQueueSummary.textContent = '0 pistas pendientes en cola';
+      if (kpiQuarantine) kpiQuarantine.textContent = '0';
+      if (retryQuarantineBtn) retryQuarantineBtn.disabled = true;
+      await Promise.all([loadTelemetry(), loadLibrary(), loadHistory()]);
+    }
+  } catch (_) {
+  } finally {
+    setButtonLoading(triggerBtn, false);
+  }
+}
+
+document.querySelectorAll('.js-clear-queue-btn').forEach((btn) => {
+  btn.addEventListener('click', () => handleClearQueue(btn));
+});
 if (copyTelemetryReportBtn) {
   copyTelemetryReportBtn.addEventListener('click', async () => {
     const report = JSON.stringify(

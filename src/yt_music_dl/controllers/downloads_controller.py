@@ -283,6 +283,16 @@ def create_downloads_blueprint(
         cleared = clear_fn() if callable(clear_fn) else 0
         return jsonify({"cleared": cleared}), 200
 
+    @bp.post("/api/queue/clear")
+    def clear_queue() -> tuple[Response, int]:
+        clear_fn = getattr(job_manager, "clear_queue", None)
+        result = (
+            clear_fn()
+            if callable(clear_fn)
+            else {"cancelled_jobs": 0, "drained_jobs": 0, "deleted_items": 0}
+        )
+        return jsonify({"ok": True, **result}), 200
+
     @bp.get("/api/jobs")
     def list_jobs() -> tuple[Response, int]:
         return _handle_list_jobs(job_manager)
