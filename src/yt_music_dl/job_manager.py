@@ -13,6 +13,7 @@ import uuid
 
 from yt_music_dl.adapters.ytdlp_adapter import (
     CancelledDownloadError,
+    FatalDownloadError,
     YtDlpAdapter,
     classify_error,
 )
@@ -935,7 +936,11 @@ class JobManager:
                     ytdlp_command=ytdlp_cmd,
                     latency_state=lat_state,
                 )
-                if attempt < max_attempts and not cancel_ev.is_set():
+                if (
+                    attempt < max_attempts
+                    and not cancel_ev.is_set()
+                    and not isinstance(exc, FatalDownloadError)
+                ):
                     self._append_live_log(
                         "warning",
                         f"[Worker #{worker_idx + 1}] Reintento {attempt}/{max_attempts} ({failed_stage}): {err_str}",

@@ -172,6 +172,15 @@ def _is_age_or_unavailable_error(msg: str) -> bool:
     )
 
 
+def _is_extraction_or_format_error(msg: str) -> bool:
+    """Return True when yt-dlp failed to extract media info or requested format."""
+    lower = (msg or "").lower()
+    return (
+        "failed to extract media information" in lower
+        or "requested format is not available" in lower
+    )
+
+
 _SEARCH_PARENS_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 _SEARCH_FEAT_RE = re.compile(r"\b(?:feat\.?|ft\.?|featuring)\b.*$", re.IGNORECASE)
 
@@ -486,6 +495,102 @@ class YtDlpAdapter:
                 )
             )
 
+    @staticmethod
+    def _emit_strategy_log(
+        on_progress: Callable[[ProgressSnapshot], None] | None,
+        message: str,
+        current_track: str | None = None,
+    ) -> None:
+        """Emit a Live Log strategy message through the progress callback."""
+        if on_progress is not None:
+            on_progress(
+                ProgressSnapshot(
+                    job_id="",
+                    status="downloading",
+                    phase="downloading",
+                    current_track=current_track,
+                    message=message,
+                )
+            )
+
+    def _escalate_direct_url_via_search(
+        self,
+        *,
+        request: DownloadRequest,
+        staging_dir: Path | None,
+        opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+        on_progress: Callable[[ProgressSnapshot], None] | None,
+    ) -> dict[str, Any] | None:
+        """Step 4 (ytsearch5) and Step 5 (scsearch5) fallback when direct URL fails."""
+        if staging_dir is None:
+            return None
+        meta0 = (
+            request.track_metadata[0]
+            if getattr(request, "track_metadata", None)
+            and isinstance(request.track_metadata[0], dict)
+            else {}
+        )
+        title = str(meta0.get("title") or "").strip()
+        artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
+        track_id = str(meta0.get("id") or "track")
+        if not title:
+            return None
+
+        yt_query, sc_query = self._prepare_search_queries(title, artist)
+        track_opts = self._build_search_track_options(
+            orig_index=1,
+            playlist_folder=None,
+            staging_dir=staging_dir,
+            base_opts=opts,
+        )
+        track_opts.pop("cookiefile", None)
+
+        # Step 4: YT Búsqueda por Título
+        self._emit_strategy_log(
+            on_progress,
+            f"[YT Búsqueda por Título] Buscando alternativa libre: ytsearch5:{yt_query}",
+            current_track=title,
+        )
+        yt_entry, _yt_err = self._try_yt_search_client(
+            yt_url=f"ytsearch5:{yt_query}",
+            client_list=["android_vr", "ios"],
+            track_opts=track_opts,
+            track_id=track_id,
+            playlist_id=None,
+            capture_logger=capture_logger,
+            is_cancelled=is_cancelled,
+            allow_cookies_retry=False,
+        )
+        if yt_entry is not None:
+            return {
+                "id": str(yt_entry.get("id") or track_id),
+                "title": str(yt_entry.get("title") or title),
+            }
+
+        if is_cancelled():
+            raise CancelledDownloadError("Download cancelled by user.")
+
+        # Step 5: SoundCloud
+        self._emit_strategy_log(
+            on_progress,
+            f"[SoundCloud] Buscando respaldo en SoundCloud: scsearch5:{sc_query}",
+            current_track=title,
+        )
+        sc_entry = self._try_soundcloud_search(
+            sc_url=f"scsearch5:{sc_query}",
+            track_opts=track_opts,
+            playlist_id=None,
+            capture_logger=capture_logger,
+        )
+        if sc_entry is not None:
+            return {
+                "id": str(sc_entry.get("id") or track_id),
+                "title": str(sc_entry.get("title") or title),
+            }
+        return None
+
     def _handle_extract_exception(
         self,
         *,
@@ -497,8 +602,8 @@ class YtDlpAdapter:
         is_cancelled: Callable[[], bool],
         failed: list[dict[str, str]],
         on_progress: Callable[[ProgressSnapshot], None] | None,
-    ) -> bool:
-        """Handle an extract_info exception; return True to retry or False to stop."""
+    ) -> bool | str:
+        """Handle an extract_info exception; return True to retry, 'escalate_search', or False."""
         msg = str(exc)
         current_opts = state["current_opts"]
         if (
@@ -514,6 +619,63 @@ class YtDlpAdapter:
             }
             capture_logger.reset()
             return True
+
+        if _is_transient_error(msg) and state["attempt"] < self._max_retries:
+            delay = self._backoff_base * (2 ** state["attempt"])
+            state["attempt"] += 1
+            time.sleep(delay)
+            if is_cancelled():
+                raise CancelledDownloadError("Download cancelled by user.")
+            return True
+
+        if not request.is_playlist:
+            can_escalate = (
+                _is_extraction_or_format_error(msg)
+                or _is_bot_or_403_error(msg)
+                or _is_age_or_unavailable_error(msg)
+            )
+            if can_escalate:
+                # Step 2: YT Cliente Alternativo (android_vr,tv)
+                if not state.get("used_alt_client"):
+                    state["used_alt_client"] = True
+                    self._emit_strategy_log(
+                        on_progress,
+                        "[YT Cliente Alternativo] Reintentando con player_client=android_vr,tv",
+                        current_track=state.get("track_label"),
+                    )
+                    alt_opts = dict(opts)
+                    alt_opts.pop("cookiefile", None)
+                    alt_opts["extractor_args"] = {
+                        "youtube": {"player_client": ["android_vr", "tv"]}
+                    }
+                    state["current_opts"] = alt_opts
+                    capture_logger.reset()
+                    return True
+
+                # Step 3: YT + Cookies (only if cookies.txt exists)
+                if not state.get("used_cookies_file"):
+                    state["used_cookies_file"] = True
+                    cookies_path = resolve_cookies_file(
+                        getattr(request, "cookies_file", None)
+                    )
+                    if cookies_path and current_opts.get("cookiefile") != cookies_path:
+                        self._emit_strategy_log(
+                            on_progress,
+                            f"[YT + Cookies] Reintentando URL directa con cookies: {cookies_path}",
+                            current_track=state.get("track_label"),
+                        )
+                        cookie_opts = {
+                            k: v for k, v in opts.items() if k != "extractor_args"
+                        }
+                        cookie_opts["cookiefile"] = cookies_path
+                        state["current_opts"] = cookie_opts
+                        capture_logger.reset()
+                        return True
+
+                # Steps 4 & 5: YT Búsqueda por Título -> SoundCloud
+                return "escalate_search"
+
+            raise FatalDownloadError(msg) from exc
 
         if (
             (_is_bot_or_403_error(msg) or _is_age_or_unavailable_error(msg))
@@ -536,16 +698,8 @@ class YtDlpAdapter:
             }
             return True
 
-        if _is_transient_error(msg) and state["attempt"] < self._max_retries:
-            delay = self._backoff_base * (2 ** state["attempt"])
-            state["attempt"] += 1
-            time.sleep(delay)
-            if is_cancelled():
-                raise CancelledDownloadError("Download cancelled by user.")
-            return True
-
         lower = msg.lower()
-        if any(marker in lower for marker in _FATAL_ERROR_MARKERS) or not request.is_playlist:
+        if any(marker in lower for marker in _FATAL_ERROR_MARKERS):
             raise FatalDownloadError(msg) from exc
         failed.append({"id": "playlist", "reason": _clean_ytdlp_error_line(msg) or msg})
         return False
@@ -562,12 +716,24 @@ class YtDlpAdapter:
         is_cancelled: Callable[[], bool],
         failed: list[dict[str, str]],
         on_progress: Callable[[ProgressSnapshot], None] | None = None,
+        staging_dir: Path | None = None,
     ) -> Any:
         """Run yt-dlp extract_info with cookie fallback, client fallback, and retries."""
+        meta0 = (
+            request.track_metadata[0]
+            if getattr(request, "track_metadata", None)
+            and isinstance(request.track_metadata[0], dict)
+            else {}
+        )
+        track_label = str(meta0.get("title") or "").strip() or None
         retry_state: dict[str, Any] = {
             "current_opts": dict(opts),
             "used_secondary_client": False,
+            "used_alt_client": False,
+            "used_cookies_file": False,
             "retried_without_cookies": False,
+            "logged_direct": False,
+            "track_label": track_label,
             "attempt": 0,
         }
 
@@ -577,6 +743,17 @@ class YtDlpAdapter:
             if stalled_flag.is_set():
                 stalled_flag.clear()
                 touch_heartbeat()
+            if (
+                not request.is_playlist
+                and not retry_state["logged_direct"]
+                and not target_url.lower().startswith(("ytsearch", "scsearch"))
+            ):
+                retry_state["logged_direct"] = True
+                self._emit_strategy_log(
+                    on_progress,
+                    f"[YT Directo] Descargando URL directa: {target_url}",
+                    current_track=track_label,
+                )
             try:
                 with self._ydl_factory(retry_state["current_opts"]) as ydl:
                     info = ydl.extract_info(target_url, download=True)
@@ -608,7 +785,7 @@ class YtDlpAdapter:
                     continue
                 raise FatalDownloadError(str(exc)) from exc
             except Exception as exc:
-                should_retry = self._handle_extract_exception(
+                action = self._handle_extract_exception(
                     exc=exc,
                     state=retry_state,
                     opts=opts,
@@ -618,8 +795,20 @@ class YtDlpAdapter:
                     failed=failed,
                     on_progress=on_progress,
                 )
-                if should_retry:
+                if action is True:
                     continue
+                if action == "escalate_search":
+                    rescued = self._escalate_direct_url_via_search(
+                        request=request,
+                        staging_dir=staging_dir,
+                        opts=opts,
+                        capture_logger=capture_logger,
+                        is_cancelled=is_cancelled,
+                        on_progress=on_progress,
+                    )
+                    if rescued is not None:
+                        return rescued
+                    raise FatalDownloadError(str(exc)) from exc
                 return None
 
     def _handle_missing_playlist_entry(
@@ -1860,6 +2049,7 @@ class YtDlpAdapter:
                 is_cancelled=is_cancelled,
                 failed=failed,
                 on_progress=on_progress,
+                staging_dir=staging_dir,
             )
         finally:
             stop_watchdog.set()
