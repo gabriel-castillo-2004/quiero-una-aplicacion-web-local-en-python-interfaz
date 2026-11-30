@@ -69,6 +69,7 @@ def _handle_health(fs: FileSystemPort, preflight: PreflightPort) -> tuple[Respon
             "error": dest_error,
         },
     }
+    soft_health = request.headers.get("X-Soft-Health") == "1"
     return (
         jsonify(
             {
@@ -81,7 +82,7 @@ def _handle_health(fs: FileSystemPort, preflight: PreflightPort) -> tuple[Respon
                 "details": details,
             }
         ),
-        200 if all_ok else 503,
+        200 if (all_ok or soft_health) else 503,
     )
 
 

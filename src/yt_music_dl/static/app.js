@@ -236,6 +236,21 @@ function showFormError(message, options = {}) {
   formError.appendChild(actionsDiv);
 }
 
+if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
+  const _nativeFetch = window.fetch.bind(window);
+  window.fetch = (input, init = undefined) => {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (url.startsWith('/api/health') && !url.startsWith('/api/health/diagnostics')) {
+      const headers = new Headers((init && init.headers) || {});
+      if (!headers.has('X-Soft-Health')) {
+        headers.set('X-Soft-Health', '1');
+      }
+      return _nativeFetch(input, { ...(init || {}), headers });
+    }
+    return _nativeFetch(input, init);
+  };
+}
+
 async function checkBackendHealth(options = {}) {
   const { showErrorOnFail = false } = options;
   try {
@@ -251,11 +266,13 @@ async function checkBackendHealth(options = {}) {
     healthDetails = hData.details || {};
     lastHealthData = hData;
     updateFfmpegWarning();
-    if (res.ok) {
-      setBackendStatus('online', 'Conectado');
-      return true;
-    }
-    if (res.status === 503) {
+    const isDegraded =
+      res.status === 503 ||
+      hData.status === 'degraded' ||
+      !ffmpegAvailable ||
+      !ytdlpAvailable ||
+      !downloadDirWritable;
+    if (isDegraded) {
       if (!ytdlpAvailable) {
         setBackendStatus('degraded', 'Falta yt-dlp');
       } else if (!downloadDirWritable) {
@@ -263,6 +280,10 @@ async function checkBackendHealth(options = {}) {
       } else {
         setBackendStatus('degraded', 'Conectado (sin ffmpeg)');
       }
+      return true;
+    }
+    if (res.ok) {
+      setBackendStatus('online', 'Conectado');
       return true;
     }
     setBackendStatus('offline', 'Error del servidor');
@@ -2204,6 +2225,13 @@ function updateEngineHealthPill(telemetry) {
 async function loadTelemetry() {
   try {
     const res = await fetch('/api/telemetry');
+    if (res.status === 503) {
+      if (engineHealthPill) {
+        engineHealthPill.dataset.state = 'degraded';
+        engineHealthPill.textContent = 'Telemetría en espera';
+      }
+      return;
+    }
     if (!res.ok) return;
     const data = await res.json();
     lastTelemetryData = data;

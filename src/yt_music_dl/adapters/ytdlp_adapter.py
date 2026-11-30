@@ -1182,56 +1182,31 @@ class YtDlpAdapter:
             logger.debug("SoundCloud fallback failed for %s: %s", sc_url, exc)
             return None
 
-    def _download_track_via_search(
-        self,
-        *,
-        title: str,
-        artist: str,
-        track_id: str,
-        orig_index: int,
-        playlist_folder: str | None,
-        playlist_id: Any,
-        staging_dir: Path,
-        base_opts: dict[str, Any],
-        capture_logger: _YtdlpCaptureLogger,
-        is_cancelled: Callable[[], bool],
-        temp_dir: Path | None = None,
-        cookies_file_hint: str | None = None,
-    ) -> tuple[dict[str, Any] | None, str | None]:
-        """Fast-path ytsearch1: (15s timeout) before ytsearch5: and scsearch3: fallbacks."""
+    @staticmethod
+    def _prepare_search_queries(title: str, artist: str) -> tuple[str, str]:
+        """Build normalized YouTube and SoundCloud search queries for a track."""
         clean_artist = artist.strip()
         search_title = _clean_search_title(title) or title.strip()
-        yt_query = f"{clean_artist} - {search_title} audio" if clean_artist else f"{search_title} audio"
-        track_opts = self._build_search_track_options(
-            orig_index=orig_index,
-            playlist_folder=playlist_folder,
-            staging_dir=staging_dir,
-            base_opts=base_opts,
-            temp_dir=temp_dir,
-        )
+        if clean_artist:
+            return f"{clean_artist} - {search_title} audio", f"{clean_artist} - {search_title}"
+        return f"{search_title} audio", search_title
 
-        local_fatal = ("ffmpeg", "ffprobe", "permission denied", "no space left", "read-only file system")
-
-        # Phase 1: Fast-path direct ytsearch1: with short 15s timeout
-        fast_entry, fast_reason = self._try_yt_search_client(
-            yt_url=f"ytsearch1:{yt_query}",
-            client_list=["tv", "web_safari"],
-            track_opts=track_opts,
-            track_id=track_id,
-            playlist_id=playlist_id,
-            capture_logger=capture_logger,
-            is_cancelled=is_cancelled,
-            cookies_file_hint=cookies_file_hint,
-            socket_timeout=15,
-        )
-        if fast_entry is not None:
-            return fast_entry, None
-        if any(marker in (fast_reason or "").lower() for marker in local_fatal):
-            return None, fast_reason
-
-        # Phase 2: Deep fallback (ytsearch5:, scsearch5:, then optional cookies.txt with default clients)
-        yt_url = f"ytsearch5:{yt_query}"
-        yt_reason: str | None = fast_reason
+    def _try_search_fallbacks(
+        self,
+        *,
+        yt_url: str,
+        sc_url: str,
+        initial_reason: str | None,
+        track_opts: dict[str, Any],
+        track_id: str,
+        playlist_id: Any,
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+        cookies_file_hint: str | None,
+        local_fatal: tuple[str, ...],
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Run ytsearch5: client fallbacks, scsearch5:, and optional cookies.txt retry."""
+        yt_reason = initial_reason
         for client_list in (["android_vr", "ios"], ["tv", "web"]):
             if client_list == ["tv", "web"] and "failed to extract media information" not in (yt_reason or "").lower():
                 break
@@ -1253,9 +1228,8 @@ class YtDlpAdapter:
         if is_cancelled():
             raise CancelledDownloadError("Download cancelled by user.")
 
-        sc_query = f"{clean_artist} - {search_title}" if clean_artist else search_title
         sc_entry = self._try_soundcloud_search(
-            sc_url=f"scsearch5:{sc_query}",
+            sc_url=sc_url,
             track_opts=track_opts,
             playlist_id=playlist_id,
             capture_logger=capture_logger,
@@ -1285,6 +1259,62 @@ class YtDlpAdapter:
                     return None, yt_reason
 
         return None, yt_reason or "Video unavailable"
+
+    def _download_track_via_search(
+        self,
+        *,
+        title: str,
+        artist: str,
+        track_id: str,
+        orig_index: int,
+        playlist_folder: str | None,
+        playlist_id: Any,
+        staging_dir: Path,
+        base_opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+        temp_dir: Path | None = None,
+        cookies_file_hint: str | None = None,
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Fast-path ytsearch1: (15s timeout) before ytsearch5: and scsearch5: fallbacks."""
+        yt_query, sc_query = self._prepare_search_queries(title, artist)
+        track_opts = self._build_search_track_options(
+            orig_index=orig_index,
+            playlist_folder=playlist_folder,
+            staging_dir=staging_dir,
+            base_opts=base_opts,
+            temp_dir=temp_dir,
+        )
+        local_fatal = ("ffmpeg", "ffprobe", "permission denied", "no space left", "read-only file system")
+
+        fast_entry, fast_reason = self._try_yt_search_client(
+            yt_url=f"ytsearch1:{yt_query}",
+            client_list=["tv", "web_safari"],
+            track_opts=track_opts,
+            track_id=track_id,
+            playlist_id=playlist_id,
+            capture_logger=capture_logger,
+            is_cancelled=is_cancelled,
+            cookies_file_hint=cookies_file_hint,
+            socket_timeout=15,
+        )
+        if fast_entry is not None:
+            return fast_entry, None
+        if any(marker in (fast_reason or "").lower() for marker in local_fatal):
+            return None, fast_reason
+
+        return self._try_search_fallbacks(
+            yt_url=f"ytsearch5:{yt_query}",
+            sc_url=f"scsearch5:{sc_query}",
+            initial_reason=fast_reason,
+            track_opts=track_opts,
+            track_id=track_id,
+            playlist_id=playlist_id,
+            capture_logger=capture_logger,
+            is_cancelled=is_cancelled,
+            cookies_file_hint=cookies_file_hint,
+            local_fatal=local_fatal,
+        )
 
     def _extract_playlist_entries(
         self,
