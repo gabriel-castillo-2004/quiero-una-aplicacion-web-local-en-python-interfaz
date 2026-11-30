@@ -52,6 +52,24 @@ def create_telemetry_blueprint(*, job_manager: JobManager, fs: FileSystemPort) -
         data = telemetry_fn() if callable(telemetry_fn) else dict(_DEFAULT_TELEMETRY)
         return jsonify(data), 200
 
+    @bp.post("/api/telemetry/workers")
+    def set_workers() -> tuple[Response, int]:
+        payload: dict[str, Any] = request.get_json(silent=True) or {}
+        raw_workers = payload.get("workers")
+        try:
+            workers = int(raw_workers)
+        except (TypeError, ValueError):
+            return jsonify({"error": "workers debe ser 1, 2 o 3."}), 400
+        if workers not in {1, 2, 3}:
+            return jsonify({"error": "workers debe ser 1, 2 o 3."}), 400
+        setter = getattr(job_manager, "set_max_workers", None) or getattr(
+            job_manager, "set_workers", None
+        )
+        updated = setter(workers) if callable(setter) else workers
+        telemetry_fn = getattr(job_manager, "get_telemetry", None)
+        telemetry = telemetry_fn() if callable(telemetry_fn) else dict(_DEFAULT_TELEMETRY)
+        return jsonify({"workers": updated, "telemetry": telemetry}), 200
+
     @bp.post("/api/telemetry/retry-quarantine")
     def retry_quarantine() -> tuple[Response, int]:
         payload: dict[str, Any] = request.get_json(silent=True) or {}

@@ -32,10 +32,24 @@ AUDIO_EXTENSIONS = frozenset(
 )
 
 
-class CircuitBreaker:
-    """Progressive cooldown circuit breaker for HTTP 429 / sustained throttling."""
+def _is_youtube_block_error(err_str: str, category: str = "") -> bool:
+    """Return True when an error indicates YouTube bot detection or rate limiting."""
+    lower = (err_str or "").lower()
+    return (
+        category == "HTTP_429"
+        or "throttl" in lower
+        or "rate limit" in lower
+        or "too many requests" in lower
+        or "429" in lower
+        or "not a bot" in lower
+        or "sign in to confirm" in lower
+    )
 
-    COOLDOWN_STAGES: tuple[float, ...] = (15.0, 30.0, 60.0)
+
+class CircuitBreaker:
+    """60-second anti-block circuit breaker for YouTube bot / rate-limit responses."""
+
+    COOLDOWN_STAGES: tuple[float, ...] = (60.0,)
 
     def __init__(self, max_workers: int = 1) -> None:
         self._max_workers = max(1, int(max_workers))
@@ -47,22 +61,37 @@ class CircuitBreaker:
         self._cooldown_seconds = 0.0
         self._cooldown_until_mono = 0.0
 
+    def _refresh_cooldown_unlocked(self) -> None:
+        if self._state == "OPEN" and (self._cooldown_until_mono - time.monotonic()) <= 0.0:
+            self._state = "CLOSED"
+            self._effective_concurrency = self._max_workers
+            self._consecutive_throttles = 0
+            self._cooldown_seconds = 0.0
+            self._cooldown_until_mono = 0.0
+
     @property
     def effective_concurrency(self) -> int:
         with self._lock:
+            self._refresh_cooldown_unlocked()
             return self._effective_concurrency
+
+    def set_max_workers(self, max_workers: int) -> None:
+        with self._lock:
+            self._max_workers = max(1, min(int(max_workers), 3))
+            self._refresh_cooldown_unlocked()
+            if self._state != "OPEN":
+                self._effective_concurrency = self._max_workers
 
     def record_throttle(self) -> dict[str, Any]:
         with self._lock:
             self._consecutive_throttles += 1
-            if self._consecutive_throttles >= 3:
-                self._state = "OPEN"
-                self._effective_concurrency = 1
-                self._cooldown_seconds = self.COOLDOWN_STAGES[
-                    min(self._stage_idx, len(self.COOLDOWN_STAGES) - 1)
-                ]
-                self._stage_idx = min(self._stage_idx + 1, len(self.COOLDOWN_STAGES) - 1)
-                self._cooldown_until_mono = time.monotonic() + self._cooldown_seconds
+            self._state = "OPEN"
+            self._effective_concurrency = 1
+            self._cooldown_seconds = self.COOLDOWN_STAGES[
+                min(self._stage_idx, len(self.COOLDOWN_STAGES) - 1)
+            ]
+            self._stage_idx = min(self._stage_idx + 1, len(self.COOLDOWN_STAGES) - 1)
+            self._cooldown_until_mono = time.monotonic() + self._cooldown_seconds
             return self._snapshot_unlocked()
 
     def record_success(self) -> None:
@@ -76,16 +105,15 @@ class CircuitBreaker:
 
     def remaining_cooldown_s(self) -> float:
         with self._lock:
+            self._refresh_cooldown_unlocked()
             if self._state != "OPEN":
                 return 0.0
             rem = self._cooldown_until_mono - time.monotonic()
-            if rem <= 0.0:
-                self._state = "HALF_OPEN"
-                return 0.0
-            return round(rem, 1)
+            return round(max(0.0, rem), 1)
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
+            self._refresh_cooldown_unlocked()
             return self._snapshot_unlocked()
 
     def _snapshot_unlocked(self) -> dict[str, Any]:
@@ -336,6 +364,36 @@ class JobManager:
             },
         }
 
+    def set_max_workers(self, max_workers: int) -> int:
+        """Dynamically adjust the active worker concurrency (1 to 3)."""
+        target = max(1, min(int(max_workers), 3))
+        with self._lock:
+            self._max_workers = target
+            self._circuit_breaker.set_max_workers(target)
+            if not self._shutdown_called and target > len(self._workers):
+                for idx in range(len(self._workers), target):
+                    self._worker_states[idx] = {
+                        "worker_id": idx + 1,
+                        "status": "idle",
+                        "job_id": None,
+                        "current_track": None,
+                        "phase": None,
+                        "latency_state": "HEALTHY",
+                        "latency_label": "Normal",
+                        "speed_bps": None,
+                        "last_heartbeat_at": None,
+                        "message": "En espera",
+                    }
+                    worker = threading.Thread(
+                        target=self._worker_loop,
+                        args=(idx,),
+                        name=f"yt-music-dl-worker-{idx + 1}",
+                        daemon=True,
+                    )
+                    worker.start()
+                    self._workers.append(worker)
+        return target
+
     def get_job(self, job_id: str) -> JobState | None:
         """Return the current immutable JobState for job_id, or None if unknown."""
         with self._lock:
@@ -520,10 +578,22 @@ class JobManager:
                 and not self._shutdown_event.is_set()
             ):
                 self._shutdown_event.wait(timeout=0.5)
-            job_id = self._queue.get()
+            try:
+                job_id = self._queue.get(timeout=0.5)
+            except queue.Empty:
+                if self._shutdown_event.is_set():
+                    break
+                continue
             if job_id is None:
                 self._queue.task_done()
                 break
+            if (
+                worker_idx >= self._circuit_breaker.effective_concurrency
+                and not self._shutdown_event.is_set()
+            ):
+                self._queue.put(job_id)
+                self._queue.task_done()
+                continue
             try:
                 self._execute_job(job_id, worker_idx=worker_idx)
             finally:
@@ -655,7 +725,7 @@ class JobManager:
             except Exception as exc:
                 err_str = str(exc) or exc.__class__.__name__
                 category = classify_error(err_str)
-                if category == "HTTP_429" or "throttl" in err_str.lower():
+                if _is_youtube_block_error(err_str, category):
                     self._circuit_breaker.record_throttle()
 
                 lat_state = "STALLED" if category == "STALLED_HEARTBEAT" else "ERROR"
@@ -711,7 +781,14 @@ class JobManager:
         """Update queue telemetry and quarantine records after download completion."""
         downloaded_count = len(manifest.downloaded)
         raw_total_ms = round((time.monotonic() - job_start_mono) * 1000.0, 1)
-        self._circuit_breaker.record_success()
+        has_block = any(
+            _is_youtube_block_error(str(item.get("reason") or ""), classify_error(str(item.get("reason") or "")))
+            for item in manifest.failed
+        )
+        if has_block:
+            self._circuit_breaker.record_throttle()
+        else:
+            self._circuit_breaker.record_success()
         if downloaded_count > 0:
             per_track_total_ms = round(raw_total_ms / downloaded_count, 1)
             self._update_queue_item(

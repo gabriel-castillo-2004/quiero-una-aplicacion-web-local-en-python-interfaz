@@ -142,6 +142,21 @@ def _is_bot_or_403_error(msg: str) -> bool:
     return any(marker in lower for marker in _BOT_OR_403_MARKERS)
 
 
+_SEARCH_PARENS_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+_SEARCH_FEAT_RE = re.compile(r"\b(?:feat\.?|ft\.?|featuring)\b.*$", re.IGNORECASE)
+
+
+def _clean_search_title(title: str) -> str:
+    """Strip parenthetical/bracketed tags and feat. clauses for cleaner search queries."""
+    raw = (title or "").strip()
+    if not raw:
+        return ""
+    cleaned = _SEARCH_PARENS_RE.sub(" ", raw)
+    cleaned = _SEARCH_FEAT_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -,").strip()
+    return cleaned or raw
+
+
 def _clean_ytdlp_error_line(raw: str) -> str:
     """Extract a concise, human-readable error line from yt-dlp/ffmpeg stderr output."""
     cleaned = _ANSI_RE.sub("", raw or "").strip()
@@ -346,9 +361,9 @@ def build_ytdlp_options(
         "ignoreerrors": request.is_playlist,
         "quiet": True,
         "no_warnings": True,
-        "sleep_interval_requests": 1.5,
-        "sleep_interval": 3,
-        "max_sleep_interval": 6,
+        "sleep_interval_requests": 0.75,
+        "sleep_interval": 1,
+        "max_sleep_interval": 2.5,
         "retries": 3,
         "fragment_retries": 3,
         "progress_hooks": [progress_hook],
@@ -981,9 +996,10 @@ class YtDlpAdapter:
         capture_logger: _YtdlpCaptureLogger,
         is_cancelled: Callable[[], bool],
     ) -> tuple[dict[str, Any] | None, str | None]:
-        """Download a single track via ytsearch1: with automatic scsearch1: fallback."""
+        """Download a single track via ytsearch1: with tv,web and scsearch1: fallbacks."""
         clean_artist = artist.strip()
-        yt_query = f"{clean_artist} - {title} audio" if clean_artist else f"{title} audio"
+        search_title = _clean_search_title(title) or title.strip()
+        yt_query = f"{clean_artist} - {search_title} audio" if clean_artist else f"{search_title} audio"
         yt_url = f"ytsearch1:{yt_query}"
 
         track_opts: dict[str, Any] = {
@@ -994,9 +1010,9 @@ class YtDlpAdapter:
         track_opts["noplaylist"] = True
         track_opts["ignoreerrors"] = False
         track_opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "ios"]}}
-        track_opts["sleep_interval"] = 3
-        track_opts["max_sleep_interval"] = 6
-        track_opts["sleep_interval_requests"] = 1.5
+        track_opts["sleep_interval"] = 1
+        track_opts["max_sleep_interval"] = 2.5
+        track_opts["sleep_interval_requests"] = 0.75
         if playlist_folder:
             track_opts["outtmpl"] = str(
                 staging_dir / playlist_folder / f"{orig_index:02d} - %(title)s.%(ext)s"
@@ -1005,51 +1021,56 @@ class YtDlpAdapter:
             track_opts["outtmpl"] = str(staging_dir / "Sencillos" / "%(title)s.%(ext)s")
 
         yt_reason: str | None = None
-        attempt = 0
-        while True:
-            if is_cancelled():
-                raise CancelledDownloadError("Download cancelled by user.")
-            capture_logger.reset()
-            try:
-                with self._ydl_factory(dict(track_opts)) as ydl:
-                    yt_info = ydl.extract_info(yt_url, download=True)
-                entry = self._extract_first_search_entry(yt_info, playlist_id)
-                if entry is not None and not capture_logger.has_bot_or_403_error():
-                    return entry, None
-                yt_reason = (
-                    capture_logger.get_error(track_id)
-                    or capture_logger.pop_next_error()
-                    or capture_logger.last_error
-                    or "Video unavailable"
-                )
+        for client_list in (["android_vr", "ios"], ["tv", "web"]):
+            if client_list == ["tv", "web"] and "failed to extract media information" not in (yt_reason or "").lower():
                 break
-            except (CancelledDownloadError, StalledDownloadError):
-                raise
-            except Exception as exc:
-                msg = str(exc)
-                if (
-                    _is_transient_error(msg)
-                    and not _is_bot_or_403_error(msg)
-                    and attempt < self._max_retries
-                ):
-                    delay = self._backoff_base * (2 ** attempt)
-                    attempt += 1
-                    time.sleep(delay)
-                    if is_cancelled():
-                        raise CancelledDownloadError("Download cancelled by user.")
-                    continue
-                yt_reason = _clean_ytdlp_error_line(msg) or msg
-                break
+            attempt_opts = dict(track_opts)
+            attempt_opts["extractor_args"] = {"youtube": {"player_client": client_list}}
+            attempt = 0
+            while True:
+                if is_cancelled():
+                    raise CancelledDownloadError("Download cancelled by user.")
+                capture_logger.reset()
+                try:
+                    with self._ydl_factory(dict(attempt_opts)) as ydl:
+                        yt_info = ydl.extract_info(yt_url, download=True)
+                    entry = self._extract_first_search_entry(yt_info, playlist_id)
+                    if entry is not None and not capture_logger.has_bot_or_403_error():
+                        return entry, None
+                    yt_reason = (
+                        capture_logger.get_error(track_id)
+                        or capture_logger.pop_next_error()
+                        or capture_logger.last_error
+                        or "Video unavailable"
+                    )
+                    break
+                except (CancelledDownloadError, StalledDownloadError):
+                    raise
+                except Exception as exc:
+                    msg = str(exc)
+                    if (
+                        _is_transient_error(msg)
+                        and not _is_bot_or_403_error(msg)
+                        and attempt < self._max_retries
+                    ):
+                        delay = self._backoff_base * (2 ** attempt)
+                        attempt += 1
+                        time.sleep(delay)
+                        if is_cancelled():
+                            raise CancelledDownloadError("Download cancelled by user.")
+                        continue
+                    yt_reason = _clean_ytdlp_error_line(msg) or msg
+                    break
 
-        lower_reason = (yt_reason or "").lower()
-        local_fatal = ("ffmpeg", "ffprobe", "permission denied", "no space left", "read-only file system")
-        if any(marker in lower_reason for marker in local_fatal):
-            return None, yt_reason
+            lower_reason = (yt_reason or "").lower()
+            local_fatal = ("ffmpeg", "ffprobe", "permission denied", "no space left", "read-only file system")
+            if any(marker in lower_reason for marker in local_fatal):
+                return None, yt_reason
 
         if is_cancelled():
             raise CancelledDownloadError("Download cancelled by user.")
 
-        sc_query = f"{clean_artist} - {title}" if clean_artist else title
+        sc_query = f"{clean_artist} - {search_title}" if clean_artist else search_title
         sc_url = f"scsearch1:{sc_query}"
         sc_opts = dict(track_opts)
         capture_logger.reset()
@@ -1084,9 +1105,9 @@ class YtDlpAdapter:
             "extract_flat": True,
             "skip_download": True,
             "ignoreerrors": True,
-            "sleep_interval_requests": 1.5,
-            "sleep_interval": 3,
-            "max_sleep_interval": 6,
+            "sleep_interval_requests": 0.75,
+            "sleep_interval": 1,
+            "max_sleep_interval": 2.5,
             "extractor_args": {"youtube": {"player_client": ["android_vr", "ios"]}},
             "logger": capture_logger,
         }
@@ -1536,7 +1557,8 @@ class YtDlpAdapter:
         artist = str(
             meta.get("artist") or meta.get("uploader") or meta.get("channel") or ""
         ).strip()
-        query = f"{artist} - {real_title} audio" if artist else f"{real_title} audio"
+        search_title = _clean_search_title(real_title) or real_title.strip()
+        query = f"{artist} - {search_title} audio" if artist else f"{search_title} audio"
         search_url = f"ytsearch1:{query}"
 
         search_opts = {
