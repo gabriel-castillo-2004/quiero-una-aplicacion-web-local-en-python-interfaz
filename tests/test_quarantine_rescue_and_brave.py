@@ -491,7 +491,7 @@ def test_scsearch1_fallback_rescues_track_on_bot_unavailable_or_network_block(
                 }
             if url.startswith(("ytsearch1:", "ytsearch5:")):
                 raise RuntimeError(yt_error_msg)
-            if url.startswith("scsearch3:"):
+            if url.startswith("scsearch5:"):
                 return {
                     "_type": "playlist",
                     "entries": [
@@ -525,11 +525,11 @@ def test_scsearch1_fallback_rescues_track_on_bot_unavailable_or_network_block(
     )
 
     yt_calls = [u for u, _ in recorded_urls if u.startswith("ytsearch5:")]
-    sc_calls = [(u, o) for u, o in recorded_urls if u.startswith("scsearch3:")]
+    sc_calls = [(u, o) for u, o in recorded_urls if u.startswith("scsearch5:")]
     assert len(yt_calls) >= 1
     assert "Daft Punk - Digital Love" in yt_calls[0]
     assert len(sc_calls) == 1
-    assert sc_calls[0][0] == "scsearch3:Daft Punk - Digital Love"
+    assert sc_calls[0][0] == "scsearch5:Daft Punk - Digital Love"
     assert "cookiefile" not in sc_calls[0][1]
     assert "cookiesfrombrowser" not in sc_calls[0][1]
 
@@ -563,7 +563,7 @@ def test_scsearch1_fallback_marks_failed_when_soundcloud_also_fails(tmp_path: Pa
                 }
             if url.startswith(("ytsearch1:", "ytsearch5:")):
                 raise RuntimeError("Video unavailable")
-            if url.startswith("scsearch3:"):
+            if url.startswith("scsearch5:"):
                 return {"_type": "playlist", "entries": []}
             return {}
 
@@ -588,7 +588,7 @@ def test_scsearch1_fallback_marks_failed_when_soundcloud_also_fails(tmp_path: Pa
     )
 
     assert any(u.startswith("ytsearch5:") for u in recorded_urls)
-    assert any(u == "scsearch3:Unknown - Lost Track" for u in recorded_urls)
+    assert any(u == "scsearch5:Unknown - Lost Track" for u in recorded_urls)
     assert len(manifest.failed) == 1
     assert manifest.tracks[0].status == "failed"
 

@@ -105,7 +105,7 @@ def test_ytsearch5_options_include_ignore_errors_playlist_end_max_downloads_and_
     assert yt_url.startswith("ytsearch5:")
     assert "The Weeknd - Blinding Lights" in yt_url
     assert yt_opts.get("ignoreerrors") is True
-    assert yt_opts.get("playlistend") == 1 or yt_opts.get("playlist_end") == 1
+    assert "playlistend" not in yt_opts and "playlist_end" not in yt_opts
     assert yt_opts.get("max_downloads") == 1
     _assert_match_filter_valid(yt_opts.get("match_filter"))
 
@@ -181,7 +181,7 @@ def test_ytsearch5_skips_unavailable_first_result_and_downloads_second_without_q
     )
 
     assert any(u.startswith("ytsearch5:") for u in recorded_urls)
-    assert not any(u.startswith("scsearch3:") for u in recorded_urls)
+    assert not any(u.startswith("scsearch5:") for u in recorded_urls)
     assert manifest.downloaded == ("Everlong",)
     assert manifest.failed == ()
     assert manifest.tracks[0].status == "downloaded"
@@ -219,7 +219,7 @@ def test_scsearch3_fallback_passes_ignore_errors_and_max_downloads_when_ytsearch
                 if logger is not None:
                     logger.error("ERROR: [youtube] vid_blocked_01: This video is not available")
                 return {"_type": "playlist", "entries": [None, None, None, None, None]}
-            if url.startswith("scsearch3:"):
+            if url.startswith("scsearch5:"):
                 return {
                     "_type": "playlist",
                     "entries": [
@@ -254,12 +254,13 @@ def test_scsearch3_fallback_passes_ignore_errors_and_max_downloads_when_ytsearch
     )
 
     yt_calls = [(u, o) for u, dl, o in recorded_calls if dl and u.startswith("ytsearch5:")]
-    sc_calls = [(u, o) for u, dl, o in recorded_calls if dl and u.startswith("scsearch3:")]
+    sc_calls = [(u, o) for u, dl, o in recorded_calls if dl and u.startswith("scsearch5:")]
     assert len(yt_calls) >= 1
     assert len(sc_calls) == 1
     sc_url, sc_opts = sc_calls[0]
-    assert sc_url == "scsearch3:M83 - Midnight City"
+    assert sc_url == "scsearch5:M83 - Midnight City"
     assert sc_opts.get("ignoreerrors") is True
+    assert "playlistend" not in sc_opts and "playlist_end" not in sc_opts
     assert sc_opts.get("max_downloads") == 1
 
     assert manifest.downloaded == ("Midnight City",)
@@ -296,7 +297,7 @@ def test_quarantine_triggered_only_after_ytsearch5_and_scsearch3_both_fail(
                 raise RuntimeError("Video unavailable")
             if url.startswith(("ytsearch1:", "ytsearch5:")):
                 raise RuntimeError("This video is not available")
-            if url.startswith("scsearch3:"):
+            if url.startswith("scsearch5:"):
                 return {"_type": "playlist", "entries": [None, None, None]}
             return {}
 
@@ -321,7 +322,7 @@ def test_quarantine_triggered_only_after_ytsearch5_and_scsearch3_both_fail(
     )
 
     assert any(u.startswith("ytsearch5:") for u in recorded_urls)
-    assert any(u == "scsearch3:Nobody - Ghost Track" for u in recorded_urls)
+    assert any(u == "scsearch5:Nobody - Ghost Track" for u in recorded_urls)
     assert len(manifest.failed) == 1
     assert manifest.tracks[0].status == "failed"
 

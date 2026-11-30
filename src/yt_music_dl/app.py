@@ -106,9 +106,23 @@ def create_app(
     return app
 
 
+def _trigger_ytdlp_auto_update() -> None:
+    """Launch a non-blocking background yt-dlp upgrade via pip."""
+    try:
+        subprocess.Popen(
+            [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+
+
 def main() -> None:
     """Start the local Waitress server strictly bound to 127.0.0.1."""
     from waitress import serve
+
+    _trigger_ytdlp_auto_update()
 
     fs = LocalFileSystemAdapter()
     preflight = SystemPreflightAdapter()
@@ -119,7 +133,7 @@ def main() -> None:
         os.environ.get("YT_MUSIC_DL_STATE_DB", str(Path.home() / ".yt_music_dl" / "state.db"))
     )
     store = SqlitePersistenceAdapter(store_path)
-    max_workers = max(1, min(int(os.environ.get("YT_MUSIC_DL_MAX_WORKERS", "3")), 6))
+    max_workers = max(1, min(int(os.environ.get("YT_MUSIC_DL_MAX_WORKERS", "2")), 6))
     job_manager = JobManager(
         downloader=downloader,
         fs=fs,

@@ -161,13 +161,14 @@ def _is_bot_or_403_error(msg: str) -> bool:
 
 
 def _is_age_or_unavailable_error(msg: str) -> bool:
-    """Return True when an error indicates age restriction or unavailable video."""
+    """Return True when an error indicates age restriction, unavailable video, or extraction failure."""
     lower = (msg or "").lower()
     return (
         "sign in to confirm your age" in lower
         or "confirm your age" in lower
         or "video unavailable" in lower
         or "unavailable" in lower
+        or "failed to extract media information" in lower
     )
 
 
@@ -1077,7 +1078,7 @@ class YtDlpAdapter:
         self,
         *,
         yt_url: str,
-        client_list: list[str],
+        client_list: list[str] | None,
         track_opts: dict[str, Any],
         track_id: str,
         playlist_id: Any,
@@ -1085,11 +1086,24 @@ class YtDlpAdapter:
         is_cancelled: Callable[[], bool],
         cookies_file_hint: str | None = None,
         socket_timeout: float | None = None,
+        allow_cookies_retry: bool = False,
     ) -> tuple[dict[str, Any] | None, str | None]:
         attempt_opts = dict(track_opts)
-        attempt_opts["extractor_args"] = {"youtube": {"player_client": client_list}}
+        if client_list is not None:
+            attempt_opts["extractor_args"] = {"youtube": {"player_client": client_list}}
+        else:
+            ext_args = dict(attempt_opts.get("extractor_args") or {})
+            yt_args = dict(ext_args.get("youtube") or {})
+            yt_args.pop("player_client", None)
+            if yt_args:
+                ext_args["youtube"] = yt_args
+            else:
+                ext_args.pop("youtube", None)
+            if ext_args:
+                attempt_opts["extractor_args"] = ext_args
+            else:
+                attempt_opts.pop("extractor_args", None)
         attempt_opts["ignoreerrors"] = True
-        attempt_opts["playlistend"] = 1
         attempt_opts["max_downloads"] = 1
         attempt_opts["match_filter"] = _build_yt_search_match_filter()
         if socket_timeout is not None:
@@ -1112,7 +1126,7 @@ class YtDlpAdapter:
                     or capture_logger.last_error
                     or "Video unavailable"
                 )
-                if not tried_cookies_file and _is_age_or_unavailable_error(reason):
+                if allow_cookies_retry and not tried_cookies_file and _is_age_or_unavailable_error(reason):
                     cookies_path = resolve_cookies_file(cookies_file_hint)
                     if cookies_path:
                         tried_cookies_file = True
@@ -1123,7 +1137,7 @@ class YtDlpAdapter:
                 raise
             except Exception as exc:
                 msg = str(exc)
-                if not tried_cookies_file and _is_age_or_unavailable_error(msg):
+                if allow_cookies_retry and not tried_cookies_file and _is_age_or_unavailable_error(msg):
                     cookies_path = resolve_cookies_file(cookies_file_hint)
                     if cookies_path:
                         tried_cookies_file = True
@@ -1215,7 +1229,7 @@ class YtDlpAdapter:
         if any(marker in (fast_reason or "").lower() for marker in local_fatal):
             return None, fast_reason
 
-        # Phase 2: Deep fallback (ytsearch5: then scsearch3:)
+        # Phase 2: Deep fallback (ytsearch5:, scsearch5:, then optional cookies.txt with default clients)
         yt_url = f"ytsearch5:{yt_query}"
         yt_reason: str | None = fast_reason
         for client_list in (["android_vr", "ios"], ["tv", "web"]):
@@ -1241,13 +1255,35 @@ class YtDlpAdapter:
 
         sc_query = f"{clean_artist} - {search_title}" if clean_artist else search_title
         sc_entry = self._try_soundcloud_search(
-            sc_url=f"scsearch3:{sc_query}",
+            sc_url=f"scsearch5:{sc_query}",
             track_opts=track_opts,
             playlist_id=playlist_id,
             capture_logger=capture_logger,
         )
         if sc_entry is not None:
             return sc_entry, None
+
+        if not track_opts.get("cookiefile") and _is_age_or_unavailable_error(yt_reason or ""):
+            cookies_path = resolve_cookies_file(cookies_file_hint)
+            if cookies_path:
+                cookie_opts = {**track_opts, "cookiefile": cookies_path}
+                entry, cookie_reason = self._try_yt_search_client(
+                    yt_url=yt_url,
+                    client_list=None,
+                    track_opts=cookie_opts,
+                    track_id=track_id,
+                    playlist_id=playlist_id,
+                    capture_logger=capture_logger,
+                    is_cancelled=is_cancelled,
+                    cookies_file_hint=cookies_file_hint,
+                )
+                if entry is not None:
+                    return entry, None
+                if cookie_reason:
+                    yt_reason = cookie_reason
+                if any(marker in (yt_reason or "").lower() for marker in local_fatal):
+                    return None, yt_reason
+
         return None, yt_reason or "Video unavailable"
 
     def _extract_playlist_entries(
@@ -1988,7 +2024,6 @@ class YtDlpAdapter:
         }
         search_opts["noplaylist"] = True
         search_opts["ignoreerrors"] = True
-        search_opts["playlistend"] = 1
         search_opts["max_downloads"] = 1
         search_opts["match_filter"] = _build_yt_search_match_filter()
         search_opts["outtmpl"] = str(
