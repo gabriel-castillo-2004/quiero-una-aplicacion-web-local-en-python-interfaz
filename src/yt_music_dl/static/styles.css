@@ -981,6 +981,46 @@ progress::-moz-progress-bar {
   word-break: break-word;
 }
 
+.worker-activity-line {
+  margin-top: 0.3rem;
+  font-size: 0.78rem;
+  color: var(--text-muted, #94a3b8);
+  line-height: 1.35;
+}
+
+.live-queue-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  margin-bottom: 0.45rem;
+}
+
+.live-queue-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.queue-filter-btn {
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.7);
+  color: var(--text-muted, #cbd5e1);
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.queue-filter-btn.is-active {
+  background: rgba(139, 92, 246, 0.22);
+  border-color: var(--accent, #8b5cf6);
+  color: #fff;
+}
+
 .history-filters {
   display: grid;
   grid-template-columns: 1fr 220px;

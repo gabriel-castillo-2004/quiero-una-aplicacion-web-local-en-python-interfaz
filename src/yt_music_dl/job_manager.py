@@ -331,11 +331,11 @@ class JobManager:
             workers = [dict(w) for _, w in sorted(self._worker_states.items())]
 
         now = time.time()
-        stalled_worker = any(
-            w.get("status") not in {"idle"}
-            and w.get("last_heartbeat_at") is not None
+        active_workers = [w for w in workers if w.get("status") not in {"idle"}]
+        stalled_worker = bool(active_workers) and all(
+            w.get("last_heartbeat_at") is not None
             and (now - float(w["last_heartbeat_at"])) > 90.0
-            for w in workers
+            for w in active_workers
         )
 
         health_state = "HEALTHY"

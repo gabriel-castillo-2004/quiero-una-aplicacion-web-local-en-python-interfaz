@@ -228,6 +228,7 @@
               <span id="processing-engine" class="badge badge-engine">Motor: ffmpeg / recodificación</span>
               <span id="progress-message" class="sub"></span>
             </div>
+            <div id="worker-activity-line" class="worker-activity-line sub" aria-live="polite"></div>
           </div>
         </div>
         <span id="progress-percent" class="progress-percent">0%</span>
@@ -236,6 +237,16 @@
         <progress id="progress-bar" max="100" value="0"></progress>
       </div>
       <ul id="queued-playlists-list" class="queued-playlists-list" aria-label="Playlists en cola"></ul>
+      <div id="live-queue-toolbar" class="live-queue-toolbar" hidden>
+        <div id="live-queue-filters" class="live-queue-filters" role="tablist" aria-label="Filtros de cola de descargas">
+          <button type="button" class="queue-filter-btn is-active" data-queue-filter="all">Todas (0)</button>
+          <button type="button" class="queue-filter-btn" data-queue-filter="active">Activas (0)</button>
+          <button type="button" class="queue-filter-btn" data-queue-filter="queued">En cola (0)</button>
+          <button type="button" class="queue-filter-btn" data-queue-filter="completed">Completadas (0)</button>
+          <button type="button" class="queue-filter-btn" data-queue-filter="failed">Errores (0)</button>
+        </div>
+        <button id="retry-failed-tracks-btn" type="button" class="btn-secondary btn-xs" hidden>Reintentar fallidas</button>
+      </div>
       <ul id="live-track-queue" class="live-track-queue"></ul>
       <div class="summary-row">
         <div id="summary" class="summary"></div>

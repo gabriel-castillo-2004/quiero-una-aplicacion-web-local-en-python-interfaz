@@ -24,20 +24,23 @@ from yt_music_dl.models import DownloadManifest, DownloadRequest, ProgressSnapsh
 
 
 def _assert_match_filter_valid(mf: Any) -> None:
-    """Verify match_filter enforces '!is_live & duration > 45 & duration < 900'."""
+    """Verify match_filter enforces '!is_live & duration > 45 & duration < 14400'."""
     assert mf is not None, "Expected match_filter option to be configured"
     if callable(mf):
         assert mf({"is_live": False, "duration": 180}) is None
+        assert mf({"is_live": False, "duration": 900}) is None
+        assert mf({"is_live": False, "duration": 3600}) is None
+        assert mf({"is_live": False, "duration": 14399}) is None
         assert mf({"is_live": True, "duration": 180}) is not None
         assert mf({"is_live": False, "duration": 45}) is not None
         assert mf({"is_live": False, "duration": 30}) is not None
-        assert mf({"is_live": False, "duration": 900}) is not None
-        assert mf({"is_live": False, "duration": 1200}) is not None
+        assert mf({"is_live": False, "duration": 14400}) is not None
+        assert mf({"is_live": False, "duration": 15000}) is not None
     else:
         mf_str = str(mf)
         assert "!is_live" in mf_str
         assert "duration > 45" in mf_str
-        assert "duration < 900" in mf_str
+        assert "duration < 14400" in mf_str
 
 
 def test_ytsearch5_options_include_ignore_errors_playlist_end_max_downloads_and_match_filter(

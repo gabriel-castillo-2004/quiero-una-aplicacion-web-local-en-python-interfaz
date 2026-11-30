@@ -32,7 +32,7 @@ try:
 except Exception:  # pragma: no cover
     _ytdlp_match_filter_func = None
 
-_YT_SEARCH_MATCH_FILTER_EXPR = "!is_live & duration > 45 & duration < 900"
+_YT_SEARCH_MATCH_FILTER_EXPR = "!is_live & duration > 45 & duration < 14400"
 
 
 def _build_yt_search_match_filter() -> Any:
