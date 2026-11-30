@@ -110,6 +110,7 @@ def create_downloads_blueprint(
             normalize=bool(payload.get("normalize", False)),
             track_metadata=tuple(track_metadata),
             use_brave_cookies=bool(payload.get("use_brave_cookies", False)),
+            cookies_file=str(payload.get("cookies_file") or "").strip() or None,
         )
         if is_pl and hasattr(job_manager, "save_playlist_meta"):
             pl_title = str(payload.get("playlist_title") or "").strip()

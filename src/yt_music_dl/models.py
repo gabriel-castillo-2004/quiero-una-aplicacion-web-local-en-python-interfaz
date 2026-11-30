@@ -161,6 +161,7 @@ class DownloadRequest:
     normalize: bool = False
     track_metadata: tuple[dict[str, Any], ...] = ()
     use_brave_cookies: bool = False
+    cookies_file: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

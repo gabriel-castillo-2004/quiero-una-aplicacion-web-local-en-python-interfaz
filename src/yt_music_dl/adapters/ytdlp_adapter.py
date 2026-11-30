@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import copy
+import logging
 from pathlib import Path
 from typing import Any, Callable
 import re
 import shutil
 import threading
 import time
+
+logger = logging.getLogger(__name__)
 
 from yt_music_dl.models import (
     ALLOWED_AUDIO_FORMATS,
@@ -259,6 +262,29 @@ def _default_ydl_factory(opts: dict[str, Any]) -> Any:
     return yt_dlp.YoutubeDL(opts)
 
 
+def resolve_cookies_file(explicit_path: str | Path | None = None) -> str | None:
+    """Resolve an explicit or auto-detected Netscape cookies.txt file path."""
+    if explicit_path is not None and str(explicit_path).strip():
+        candidate = Path(str(explicit_path).strip()).expanduser()
+        if candidate.is_file():
+            return str(candidate.resolve())
+        logger.warning("No se encontró el archivo de cookies especificado: %s", candidate)
+        return None
+
+    defaults = (
+        Path.cwd() / "cookies.txt",
+        Path(r"C:\Users\Angel laptopJaz\cookies.txt"),
+        Path.home() / "cookies.txt",
+    )
+    for candidate in defaults:
+        try:
+            if candidate.is_file():
+                return str(candidate.resolve())
+        except OSError:
+            continue
+    return None
+
+
 def build_ytdlp_options(
     *,
     request: DownloadRequest,
@@ -322,17 +348,24 @@ def build_ytdlp_options(
         "ignoreerrors": request.is_playlist,
         "quiet": True,
         "no_warnings": True,
-        "sleep_interval": 1.5,
-        "max_sleep_interval": 3.5,
+        "sleep_interval_requests": 1.5,
+        "sleep_interval": 2,
+        "max_sleep_interval": 5,
         "retries": 3,
         "fragment_retries": 3,
         "progress_hooks": [progress_hook],
         "postprocessors": postprocessors,
+        "extractor_args": (
+            extractor_args
+            if extractor_args is not None
+            else {"youtube": {"player_client": ["tv", "web_safari"]}}
+        ),
     }
     if logger is not None:
         opts["logger"] = logger
-    if extractor_args is not None:
-        opts["extractor_args"] = extractor_args
+    resolved_cookiefile = resolve_cookies_file(getattr(request, "cookies_file", None))
+    if resolved_cookiefile is not None:
+        opts["cookiefile"] = resolved_cookiefile
     if getattr(request, "use_brave_cookies", False):
         opts["cookiesfrombrowser"] = ("brave",)
     if request.is_playlist and request.selected_tracks:
@@ -390,6 +423,7 @@ class YtDlpAdapter:
         touch_heartbeat: Callable[[], None],
         is_cancelled: Callable[[], bool],
         failed: list[dict[str, str]],
+        on_progress: Callable[[ProgressSnapshot], None] | None = None,
     ) -> Any:
         """Run yt-dlp extract_info with cookie fallback, client fallback, and retries."""
         current_opts = dict(opts)
@@ -441,6 +475,19 @@ class YtDlpAdapter:
                     and not used_cookie_fallback
                 ):
                     used_cookie_fallback = True
+                    warn_msg = (
+                        "Aviso: Windows bloqueó la lectura de cookies de Brave "
+                        f"({exc}). Continuando sin cookies de navegador; usa cookies.txt si persiste el bloqueo."
+                    )
+                    logger.warning(warn_msg)
+                    if on_progress is not None:
+                        on_progress(
+                            ProgressSnapshot(
+                                job_id="",
+                                status="downloading",
+                                message=warn_msg,
+                            )
+                        )
                     opts.pop("cookiesfrombrowser", None)
                     current_opts = {
                         k: v for k, v in current_opts.items() if k != "cookiesfrombrowser"
@@ -828,6 +875,7 @@ class YtDlpAdapter:
                 touch_heartbeat=_touch_heartbeat,
                 is_cancelled=is_cancelled,
                 failed=failed,
+                on_progress=on_progress,
             )
         finally:
             stop_watchdog.set()
@@ -1013,6 +1061,10 @@ class YtDlpAdapter:
                     and attempt_opts.get("cookiesfrombrowser") is not None
                     and _is_cookie_lock_error(exc)
                 ):
+                    logger.warning(
+                        "Aviso: Windows bloqueó la lectura de cookies de Brave en rescate (%s). Continuando sin ellas.",
+                        exc,
+                    )
                     continue
                 return None
 

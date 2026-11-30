@@ -70,6 +70,7 @@ def create_telemetry_blueprint(*, job_manager: JobManager, fs: FileSystemPort) -
         if raw_quality not in {"320", "192", "best"}:
             raw_quality = "192"
         use_brave_cookies = bool(payload.get("use_brave_cookies", False))
+        cookies_file = str(payload.get("cookies_file") or "").strip() or None
 
         retry_fn = getattr(job_manager, "retry_quarantined", None)
         if not callable(retry_fn):
@@ -79,6 +80,7 @@ def create_telemetry_blueprint(*, job_manager: JobManager, fs: FileSystemPort) -
             audio_format=cast(AudioFormat, raw_format),
             quality=raw_quality,
             use_brave_cookies=use_brave_cookies,
+            cookies_file=cookies_file,
         )
         return jsonify(result), 200
 

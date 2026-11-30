@@ -417,6 +417,7 @@ class JobManager:
         audio_format: AudioFormat = "mp3",
         quality: str = "192",
         use_brave_cookies: bool = False,
+        cookies_file: str | None = None,
     ) -> dict[str, Any]:
         """Reset QUARANTINE queue items to PENDING and re-queue them without duplicating completed tracks."""
         if self._store is None or not hasattr(self._store, "reset_quarantined_to_pending"):
@@ -455,6 +456,7 @@ class JobManager:
                 quality=quality,
                 skip_duplicates=True,
                 use_brave_cookies=use_brave_cookies,
+                cookies_file=cookies_file,
                 track_metadata=(
                     {
                         "index": t_idx,
