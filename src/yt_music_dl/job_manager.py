@@ -328,13 +328,21 @@ class JobManager:
         with self._lock:
             workers = [dict(w) for _, w in sorted(self._worker_states.items())]
 
+        now = time.time()
+        stalled_worker = any(
+            w.get("status") not in {"idle"}
+            and w.get("last_heartbeat_at") is not None
+            and (now - float(w["last_heartbeat_at"])) > 90.0
+            for w in workers
+        )
+
         health_state = "HEALTHY"
         health_label = "Saludable"
         if cb["state"] == "OPEN":
             rem_s = max(0, int(round(float(cb.get("cooldown_remaining_s") or cb.get("cooldown_seconds") or 0))))
             health_state = "COOLDOWN"
             health_label = f"Enfriamiento YouTube · {rem_s}s"
-        elif any(w.get("latency_state") in {"STALLED", "ERROR"} for w in workers):
+        elif stalled_worker:
             health_state = "STALLED"
             health_label = "Atascado · Reintentando"
         elif any(w.get("latency_state") == "SLOW" for w in workers):
@@ -737,13 +745,14 @@ class JobManager:
                     latency_state=lat_state,
                 )
                 if attempt < max_attempts and not cancel_ev.is_set():
+                    retry_lat_state = "STALLED" if category == "STALLED_HEARTBEAT" else "RETRYING"
                     self._set_worker_state(
                         worker_idx,
                         status="retrying",
                         job_id=job_id,
-                        latency_state=lat_state,
-                        latency_label="Atascado · Reintentando",
-                        message=f"Atascado · Reintentando ({attempt}/{max_attempts})",
+                        latency_state=retry_lat_state,
+                        latency_label="Reintentando",
+                        message=f"Reintentando ({attempt}/{max_attempts})",
                     )
                     self._event_bus.publish(
                         job_id,
@@ -752,9 +761,9 @@ class JobManager:
                             job_id=job_id,
                             status="downloading",
                             progress=0.0,
-                            message=f"Atascado · Reintentando ({attempt}/{max_attempts}): {err_str}",
-                            latency_state=lat_state,
-                            latency_label="Atascado · Reintentando",
+                            message=f"Reintentando ({attempt}/{max_attempts}): {err_str}",
+                            latency_state=retry_lat_state,
+                            latency_label="Reintentando",
                             last_heartbeat_at=time.time(),
                         ).to_dict(),
                     )

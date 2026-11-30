@@ -407,9 +407,9 @@ def test_ytdlp_adapter_cleans_title_annotations_before_ytsearch1_and_scsearch1(
                         }
                     ],
                 }
-            if url.startswith("ytsearch1:"):
+            if url.startswith("ytsearch5:"):
                 raise RuntimeError("Video unavailable")
-            if url.startswith("scsearch1:"):
+            if url.startswith("scsearch3:"):
                 return {
                     "_type": "playlist",
                     "entries": [{"id": "sc_clean_1", "title": "Bohemian Rhapsody"}],
@@ -436,10 +436,10 @@ def test_ytdlp_adapter_cleans_title_annotations_before_ytsearch1_and_scsearch1(
         lambda: False,
     )
 
-    yt_calls = [u for u in recorded_urls if u.startswith("ytsearch1:")]
-    sc_calls = [u for u in recorded_urls if u.startswith("scsearch1:")]
-    assert yt_calls, "Expected ytsearch1: attempt"
-    assert sc_calls, "Expected scsearch1: fallback"
+    yt_calls = [u for u in recorded_urls if u.startswith("ytsearch5:")]
+    sc_calls = [u for u in recorded_urls if u.startswith("scsearch3:")]
+    assert yt_calls, "Expected ytsearch5: attempt"
+    assert sc_calls, "Expected scsearch3: fallback"
 
     for q in yt_calls + sc_calls:
         assert "Remaster" not in q
@@ -482,9 +482,9 @@ def test_ytdlp_adapter_retries_tv_web_client_before_scsearch1_on_failed_extract(
                         }
                     ],
                 }
-            if url.startswith("ytsearch1:") and client_list == ["android_vr", "ios"]:
+            if url.startswith("ytsearch5:") and client_list == ["android_vr", "ios"]:
                 raise RuntimeError("ERROR: Failed to extract media information")
-            if url.startswith("ytsearch1:") and client_list == ["tv", "web"]:
+            if url.startswith("ytsearch5:") and client_list == ["tv", "web"]:
                 return {
                     "_type": "playlist",
                     "entries": [{"id": "yt_tvweb_ok", "title": "Starlight"}],
@@ -513,13 +513,13 @@ def test_ytdlp_adapter_retries_tv_web_client_before_scsearch1_on_failed_extract(
         lambda: False,
     )
 
-    dl_attempts = [(u, c) for u, c in attempts if u.startswith("ytsearch1:") or u.startswith("scsearch1:")]
+    dl_attempts = [(u, c) for u, c in attempts if u.startswith("ytsearch5:") or u.startswith("scsearch3:")]
     assert len(dl_attempts) == 2
-    assert dl_attempts[0][0].startswith("ytsearch1:")
+    assert dl_attempts[0][0].startswith("ytsearch5:")
     assert dl_attempts[0][1] == ["android_vr", "ios"]
-    assert dl_attempts[1][0].startswith("ytsearch1:")
+    assert dl_attempts[1][0].startswith("ytsearch5:")
     assert dl_attempts[1][1] == ["tv", "web"]
-    assert not any(u.startswith("scsearch1:") for u, _ in dl_attempts)
+    assert not any(u.startswith("scsearch3:") for u, _ in dl_attempts)
     assert manifest.downloaded == ("Starlight",)
     assert len(manifest.failed) == 0
 
@@ -554,9 +554,9 @@ def test_ytdlp_adapter_falls_back_to_scsearch1_after_tv_web_also_fails(
                         }
                     ],
                 }
-            if url.startswith("ytsearch1:"):
+            if url.startswith("ytsearch5:"):
                 raise RuntimeError("ERROR: Failed to extract media information")
-            if url.startswith("scsearch1:"):
+            if url.startswith("scsearch3:"):
                 return {
                     "_type": "playlist",
                     "entries": [{"id": "sc_ok_02", "title": "Hysteria"}],
@@ -583,10 +583,10 @@ def test_ytdlp_adapter_falls_back_to_scsearch1_after_tv_web_also_fails(
         lambda: False,
     )
 
-    dl_attempts = [(u, c) for u, c in attempts if u.startswith("ytsearch1:") or u.startswith("scsearch1:")]
+    dl_attempts = [(u, c) for u, c in attempts if u.startswith("ytsearch5:") or u.startswith("scsearch3:")]
     assert len(dl_attempts) == 3
-    assert dl_attempts[0][0].startswith("ytsearch1:") and dl_attempts[0][1] == ["android_vr", "ios"]
-    assert dl_attempts[1][0].startswith("ytsearch1:") and dl_attempts[1][1] == ["tv", "web"]
-    assert dl_attempts[2][0].startswith("scsearch1:")
+    assert dl_attempts[0][0].startswith("ytsearch5:") and dl_attempts[0][1] == ["android_vr", "ios"]
+    assert dl_attempts[1][0].startswith("ytsearch5:") and dl_attempts[1][1] == ["tv", "web"]
+    assert dl_attempts[2][0].startswith("scsearch3:")
     assert manifest.downloaded == ("Hysteria",)
     assert len(manifest.failed) == 0
