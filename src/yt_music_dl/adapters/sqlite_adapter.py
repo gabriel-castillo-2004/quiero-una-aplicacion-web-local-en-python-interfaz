@@ -20,6 +20,190 @@ from yt_music_dl.models import (
 )
 
 
+_SCHEMA_DDL: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS jobs (
+        job_id TEXT PRIMARY KEY,
+        request_json TEXT NOT NULL,
+        status TEXT NOT NULL,
+        progress_json TEXT,
+        manifest_json TEXT,
+        promoted_files_json TEXT NOT NULL,
+        error TEXT,
+        created_at REAL NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS downloaded_videos (
+        video_id TEXT PRIMARY KEY,
+        downloaded_at REAL NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS downloaded_tracks (
+        video_id TEXT NOT NULL,
+        audio_format TEXT NOT NULL DEFAULT '',
+        downloaded_at REAL NOT NULL,
+        PRIMARY KEY (video_id, audio_format)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS playlists (
+        folder_name TEXT PRIMARY KEY,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        thumbnail_url TEXT,
+        expected_count INTEGER NOT NULL DEFAULT 0,
+        tracks_json TEXT,
+        dest_dir TEXT NOT NULL DEFAULT '',
+        updated_at REAL NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS queue_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id TEXT NOT NULL,
+        track_index INTEGER NOT NULL DEFAULT 0,
+        video_id TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        url TEXT NOT NULL DEFAULT '',
+        dest_dir TEXT NOT NULL DEFAULT '',
+        audio_format TEXT NOT NULL DEFAULT 'mp3',
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        t_extract_ms REAL NOT NULL DEFAULT 0,
+        t_download_ms REAL NOT NULL DEFAULT 0,
+        t_ffmpeg_ms REAL NOT NULL DEFAULT 0,
+        total_ms REAL NOT NULL DEFAULT 0,
+        error_category TEXT,
+        error_detail TEXT,
+        failed_stage TEXT NOT NULL DEFAULT '',
+        ytdlp_command TEXT NOT NULL DEFAULT '',
+        latency_state TEXT NOT NULL DEFAULT 'HEALTHY',
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        UNIQUE(job_id, track_index, video_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS cover_cache (
+        cache_key TEXT PRIMARY KEY,
+        thumbnail_url TEXT NOT NULL,
+        content_type TEXT NOT NULL DEFAULT 'image/jpeg',
+        local_path TEXT,
+        updated_at REAL NOT NULL
+    )
+    """,
+)
+
+
+def _ensure_queue_items_columns(conn: sqlite3.Connection) -> None:
+    """Apply additive column migrations on queue_items for older databases."""
+    existing_cols = {
+        str(r["name"])
+        for r in conn.execute("PRAGMA table_info(queue_items)").fetchall()
+    }
+    if "failed_stage" not in existing_cols:
+        conn.execute(
+            "ALTER TABLE queue_items ADD COLUMN failed_stage TEXT NOT NULL DEFAULT ''"
+        )
+    if "ytdlp_command" not in existing_cols:
+        conn.execute(
+            "ALTER TABLE queue_items ADD COLUMN ytdlp_command TEXT NOT NULL DEFAULT ''"
+        )
+
+
+def _infer_failed_stage(detail_str: str, cat_str: str, raw_stage: str) -> str:
+    """Infer a concise failure stage label when none was explicitly recorded."""
+    if raw_stage:
+        return raw_stage
+    lower_det = detail_str.lower()
+    if cat_str == "FFMPEG_ERROR" or "ffmpeg" in lower_det or "ffprobe" in lower_det:
+        return "FFmpeg"
+    if "soundcloud" in lower_det or "scsearch" in lower_det:
+        return "SoundCloud"
+    if "cookie" in lower_det:
+        return "YT+Cookies"
+    return "YT"
+
+
+def _format_failed_track_row(row: sqlite3.Row) -> dict[str, Any]:
+    """Convert a failed queue_items row into the telemetry API payload shape."""
+    detail_str = str(row["error_detail"] or "")
+    cat_str = str(row["error_category"] or "UNKNOWN")
+    raw_stage = _infer_failed_stage(detail_str, cat_str, str(row["failed_stage"] or "").strip())
+    url_str = str(row["url"] or "")
+    title_str = str(row["title"] or "") or url_str or str(row["video_id"] or "Pista desconocida")
+    fmt_str = str(row["audio_format"] or "mp3")
+    cmd_str = str(row["ytdlp_command"] or "").strip()
+    if not cmd_str:
+        target_arg = url_str or title_str
+        cmd_str = f'yt-dlp -f "bestaudio/best" -x --audio-format {fmt_str} "{target_arg}"'
+    return {
+        "job_id": str(row["job_id"] or ""),
+        "track_index": int(row["track_index"] or 0),
+        "video_id": str(row["video_id"] or ""),
+        "title": title_str,
+        "query": title_str,
+        "url": url_str,
+        "dest_dir": str(row["dest_dir"] or ""),
+        "audio_format": fmt_str,
+        "status": str(row["status"] or "QUARANTINE"),
+        "error_category": cat_str,
+        "failed_stage": raw_stage,
+        "error_detail": detail_str,
+        "ytdlp_command": cmd_str,
+        "updated_at": float(row["updated_at"] or 0.0),
+    }
+
+
+def _query_telemetry_rows(
+    conn: sqlite3.Connection,
+) -> tuple[sqlite3.Row | None, list[sqlite3.Row], list[sqlite3.Row]]:
+    """Fetch aggregate metrics, failure causes, and recent failed tracks."""
+    agg = conn.execute(
+        """
+        SELECT
+            COUNT(*) AS total_count,
+            SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_count,
+            SUM(CASE WHEN status = 'QUARANTINE' THEN 1 ELSE 0 END) AS quarantine_count,
+            SUM(CASE WHEN status IN ('PENDING', 'EXTRACTING', 'DOWNLOADING', 'POSTPROCESSING') THEN 1 ELSE 0 END) AS pending_count,
+            AVG(CASE WHEN status = 'COMPLETED' AND total_ms > 0 THEN total_ms END) AS avg_track_ms,
+            AVG(CASE WHEN status = 'COMPLETED' AND t_extract_ms > 0 THEN t_extract_ms END) AS avg_extract_ms,
+            AVG(CASE WHEN status = 'COMPLETED' AND t_download_ms > 0 THEN t_download_ms END) AS avg_download_ms,
+            AVG(CASE WHEN status = 'COMPLETED' AND t_ffmpeg_ms > 0 THEN t_ffmpeg_ms END) AS avg_ffmpeg_ms,
+            MIN(CASE WHEN status = 'COMPLETED' THEN created_at END) AS first_ts,
+            MAX(CASE WHEN status = 'COMPLETED' THEN updated_at END) AS last_ts
+        FROM queue_items
+        """
+    ).fetchone()
+    cause_rows = conn.execute(
+        """
+        SELECT
+            COALESCE(error_category, 'UNKNOWN') AS category,
+            COUNT(*) AS count,
+            MAX(error_detail) AS last_detail
+        FROM queue_items
+        WHERE error_category IS NOT NULL AND error_category != ''
+        GROUP BY error_category
+        ORDER BY count DESC
+        """
+    ).fetchall()
+    failed_rows = conn.execute(
+        """
+        SELECT
+            job_id, track_index, video_id, title, url, dest_dir, audio_format,
+            status, error_category, error_detail, failed_stage, ytdlp_command, updated_at
+        FROM queue_items
+        WHERE status IN ('QUARANTINE', 'FAILED')
+           OR (error_detail IS NOT NULL AND error_detail != '')
+        ORDER BY updated_at DESC, id DESC
+        LIMIT 50
+        """
+    ).fetchall()
+    return agg, cause_rows, failed_rows
+
+
 class SqlitePersistenceAdapter:
     """Thread-safe SQLite store for job history and downloaded video IDs."""
 
@@ -35,104 +219,11 @@ class SqlitePersistenceAdapter:
         return conn
 
     def _init_schema(self) -> None:
+        """Create required SQLite tables and apply additive column migrations."""
         with self._lock, self._connect() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS jobs (
-                    job_id TEXT PRIMARY KEY,
-                    request_json TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    progress_json TEXT,
-                    manifest_json TEXT,
-                    promoted_files_json TEXT NOT NULL,
-                    error TEXT,
-                    created_at REAL NOT NULL
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS downloaded_videos (
-                    video_id TEXT PRIMARY KEY,
-                    downloaded_at REAL NOT NULL
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS downloaded_tracks (
-                    video_id TEXT NOT NULL,
-                    audio_format TEXT NOT NULL DEFAULT '',
-                    downloaded_at REAL NOT NULL,
-                    PRIMARY KEY (video_id, audio_format)
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS playlists (
-                    folder_name TEXT PRIMARY KEY,
-                    url TEXT NOT NULL,
-                    title TEXT NOT NULL DEFAULT '',
-                    thumbnail_url TEXT,
-                    expected_count INTEGER NOT NULL DEFAULT 0,
-                    tracks_json TEXT,
-                    dest_dir TEXT NOT NULL DEFAULT '',
-                    updated_at REAL NOT NULL
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS queue_items (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    job_id TEXT NOT NULL,
-                    track_index INTEGER NOT NULL DEFAULT 0,
-                    video_id TEXT NOT NULL DEFAULT '',
-                    title TEXT NOT NULL DEFAULT '',
-                    url TEXT NOT NULL DEFAULT '',
-                    dest_dir TEXT NOT NULL DEFAULT '',
-                    audio_format TEXT NOT NULL DEFAULT 'mp3',
-                    status TEXT NOT NULL DEFAULT 'PENDING',
-                    attempts INTEGER NOT NULL DEFAULT 0,
-                    t_extract_ms REAL NOT NULL DEFAULT 0,
-                    t_download_ms REAL NOT NULL DEFAULT 0,
-                    t_ffmpeg_ms REAL NOT NULL DEFAULT 0,
-                    total_ms REAL NOT NULL DEFAULT 0,
-                    error_category TEXT,
-                    error_detail TEXT,
-                    failed_stage TEXT NOT NULL DEFAULT '',
-                    ytdlp_command TEXT NOT NULL DEFAULT '',
-                    latency_state TEXT NOT NULL DEFAULT 'HEALTHY',
-                    created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL,
-                    UNIQUE(job_id, track_index, video_id)
-                )
-                """
-            )
-            existing_cols = {
-                str(r["name"])
-                for r in conn.execute("PRAGMA table_info(queue_items)").fetchall()
-            }
-            if "failed_stage" not in existing_cols:
-                conn.execute(
-                    "ALTER TABLE queue_items ADD COLUMN failed_stage TEXT NOT NULL DEFAULT ''"
-                )
-            if "ytdlp_command" not in existing_cols:
-                conn.execute(
-                    "ALTER TABLE queue_items ADD COLUMN ytdlp_command TEXT NOT NULL DEFAULT ''"
-                )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS cover_cache (
-                    cache_key TEXT PRIMARY KEY,
-                    thumbnail_url TEXT NOT NULL,
-                    content_type TEXT NOT NULL DEFAULT 'image/jpeg',
-                    local_path TEXT,
-                    updated_at REAL NOT NULL
-                )
-                """
-            )
+            for ddl in _SCHEMA_DDL:
+                conn.execute(ddl)
+            _ensure_queue_items_columns(conn)
             conn.commit()
 
     def save_job(self, job: JobState) -> None:
@@ -602,59 +693,7 @@ class SqlitePersistenceAdapter:
     def get_telemetry_summary(self) -> dict[str, Any]:
         """Compute aggregate track timings, success rate, quarantine count, and failure causes."""
         with self._lock, self._connect() as conn:
-            agg = conn.execute(
-                """
-                SELECT
-                    COUNT(*) AS total_count,
-                    SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_count,
-                    SUM(CASE WHEN status = 'QUARANTINE' THEN 1 ELSE 0 END) AS quarantine_count,
-                    SUM(CASE WHEN status IN ('PENDING', 'EXTRACTING', 'DOWNLOADING', 'POSTPROCESSING') THEN 1 ELSE 0 END) AS pending_count,
-                    AVG(CASE WHEN status = 'COMPLETED' AND total_ms > 0 THEN total_ms END) AS avg_track_ms,
-                    AVG(CASE WHEN status = 'COMPLETED' AND t_extract_ms > 0 THEN t_extract_ms END) AS avg_extract_ms,
-                    AVG(CASE WHEN status = 'COMPLETED' AND t_download_ms > 0 THEN t_download_ms END) AS avg_download_ms,
-                    AVG(CASE WHEN status = 'COMPLETED' AND t_ffmpeg_ms > 0 THEN t_ffmpeg_ms END) AS avg_ffmpeg_ms,
-                    MIN(CASE WHEN status = 'COMPLETED' THEN created_at END) AS first_ts,
-                    MAX(CASE WHEN status = 'COMPLETED' THEN updated_at END) AS last_ts
-                FROM queue_items
-                """
-            ).fetchone()
-
-            cause_rows = conn.execute(
-                """
-                SELECT
-                    COALESCE(error_category, 'UNKNOWN') AS category,
-                    COUNT(*) AS count,
-                    MAX(error_detail) AS last_detail
-                FROM queue_items
-                WHERE error_category IS NOT NULL AND error_category != ''
-                GROUP BY error_category
-                ORDER BY count DESC
-                """
-            ).fetchall()
-
-            failed_rows = conn.execute(
-                """
-                SELECT
-                    job_id,
-                    track_index,
-                    video_id,
-                    title,
-                    url,
-                    dest_dir,
-                    audio_format,
-                    status,
-                    error_category,
-                    error_detail,
-                    failed_stage,
-                    ytdlp_command,
-                    updated_at
-                FROM queue_items
-                WHERE status IN ('QUARANTINE', 'FAILED')
-                   OR (error_detail IS NOT NULL AND error_detail != '')
-                ORDER BY updated_at DESC, id DESC
-                LIMIT 50
-                """
-            ).fetchall()
+            agg, cause_rows, failed_rows = _query_telemetry_rows(conn)
 
         completed_count = int((agg["completed_count"] or 0) if agg else 0)
         quarantine_count = int((agg["quarantine_count"] or 0) if agg else 0)
@@ -670,11 +709,11 @@ class SqlitePersistenceAdapter:
             if finished_total > 0
             else 100.0
         )
-
-        tracks_per_min = 0.0
-        if completed_count > 0 and avg_track_ms > 0:
-            tracks_per_min = round(60000.0 / avg_track_ms, 2)
-
+        tracks_per_min = (
+            round(60000.0 / avg_track_ms, 2)
+            if completed_count > 0 and avg_track_ms > 0
+            else 0.0
+        )
         failure_causes = [
             {
                 "category": str(r["category"]),
@@ -683,46 +722,6 @@ class SqlitePersistenceAdapter:
             }
             for r in cause_rows
         ]
-        failed_tracks: list[dict[str, Any]] = []
-        for r in failed_rows:
-            detail_str = str(r["error_detail"] or "")
-            cat_str = str(r["error_category"] or "UNKNOWN")
-            raw_stage = str(r["failed_stage"] or "").strip()
-            if not raw_stage:
-                lower_det = detail_str.lower()
-                if cat_str == "FFMPEG_ERROR" or "ffmpeg" in lower_det or "ffprobe" in lower_det:
-                    raw_stage = "FFmpeg"
-                elif "soundcloud" in lower_det or "scsearch" in lower_det:
-                    raw_stage = "SoundCloud"
-                elif "cookie" in lower_det:
-                    raw_stage = "YT+Cookies"
-                else:
-                    raw_stage = "YT"
-            url_str = str(r["url"] or "")
-            title_str = str(r["title"] or "") or url_str or str(r["video_id"] or "Pista desconocida")
-            fmt_str = str(r["audio_format"] or "mp3")
-            cmd_str = str(r["ytdlp_command"] or "").strip()
-            if not cmd_str:
-                target_arg = url_str or title_str
-                cmd_str = f'yt-dlp -f "bestaudio/best" -x --audio-format {fmt_str} "{target_arg}"'
-            failed_tracks.append(
-                {
-                    "job_id": str(r["job_id"] or ""),
-                    "track_index": int(r["track_index"] or 0),
-                    "video_id": str(r["video_id"] or ""),
-                    "title": title_str,
-                    "query": title_str,
-                    "url": url_str,
-                    "dest_dir": str(r["dest_dir"] or ""),
-                    "audio_format": fmt_str,
-                    "status": str(r["status"] or "QUARANTINE"),
-                    "error_category": cat_str,
-                    "failed_stage": raw_stage,
-                    "error_detail": detail_str,
-                    "ytdlp_command": cmd_str,
-                    "updated_at": float(r["updated_at"] or 0.0),
-                }
-            )
         return {
             "avg_track_ms": round(avg_track_ms, 1),
             "avg_extract_ms": round(avg_extract_ms, 1),
@@ -734,7 +733,7 @@ class SqlitePersistenceAdapter:
             "completed_count": completed_count,
             "pending_count": pending_count,
             "failure_causes": failure_causes,
-            "failed_tracks": failed_tracks,
+            "failed_tracks": [_format_failed_track_row(r) for r in failed_rows],
         }
 
     def get_cached_cover(self, cache_key: str) -> dict[str, Any] | None:

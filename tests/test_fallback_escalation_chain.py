@@ -285,6 +285,68 @@ def test_direct_url_skips_cookies_step_when_missing_and_recovers_via_ytsearch5(
     assert manifest.downloaded == ("Digital Love",)
 
 
+def test_direct_url_recovers_at_step3_cookies_without_carrying_alt_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected_cookies = r"C:\Users\Angel laptopJaz\cookies.txt"
+    monkeypatch.setattr(
+        ytdlp_adapter_mod,
+        "resolve_cookies_file",
+        lambda explicit=None: expected_cookies,
+    )
+    attempts: list[tuple[str, Any, str | None]] = []
+    messages: list[str] = []
+
+    def fake_factory(opts: dict[str, Any]) -> Any:
+        mock_ydl = MagicMock()
+        mock_ydl.__enter__.return_value = mock_ydl
+        mock_ydl.__exit__.return_value = False
+
+        def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
+            pc = _extract_player_client(opts)
+            cookiefile = opts.get("cookiefile")
+            attempts.append((url, pc, cookiefile))
+            if cookiefile == expected_cookies:
+                return {"id": "vid_step3", "title": "Instant Crush"}
+            raise RuntimeError("ERROR: Failed to extract media information")
+
+        mock_ydl.extract_info.side_effect = fake_extract
+        return mock_ydl
+
+    adapter = YtDlpAdapter(ydl_factory=fake_factory, max_retries=3, backoff_base=0.0)
+    direct_url = "https://www.youtube.com/watch?v=vid_step3"
+    req = DownloadRequest(
+        url=direct_url,
+        dest_dir=tmp_path / "music",
+        audio_format="mp3",
+        is_playlist=False,
+        quality="192",
+    )
+
+    manifest = adapter.download(
+        req,
+        tmp_path / "staging",
+        tmp_path / "archive.txt",
+        lambda snap: messages.append(snap.message),
+        lambda: False,
+    )
+
+    assert len(attempts) == 3
+    assert attempts[0][0] == direct_url
+    assert attempts[0][1] != ["android_vr", "tv"]
+    assert attempts[0][2] is None
+    assert attempts[1] == (direct_url, ["android_vr", "tv"], None)
+    assert attempts[2] == (direct_url, None, expected_cookies)
+    assert any("[YT Directo]" in m for m in messages)
+    assert any("[YT Cliente Alternativo]" in m for m in messages)
+    assert any("[YT + Cookies]" in m for m in messages)
+    assert not any("[YT Búsqueda por Título]" in m for m in messages)
+    assert not any("[SoundCloud]" in m for m in messages)
+    assert manifest.downloaded == ("Instant Crush",)
+    assert manifest.failed == ()
+
+
 def test_direct_url_all_steps_fail_preserves_disk_files_sqlite_and_records_live_logs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

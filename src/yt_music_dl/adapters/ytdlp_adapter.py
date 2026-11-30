@@ -591,6 +591,100 @@ class YtDlpAdapter:
             }
         return None
 
+    def _escalate_single_track_exception(
+        self,
+        *,
+        exc: Exception,
+        msg: str,
+        state: dict[str, Any],
+        opts: dict[str, Any],
+        request: DownloadRequest,
+        capture_logger: _YtdlpCaptureLogger,
+        on_progress: Callable[[ProgressSnapshot], None] | None,
+    ) -> bool | str:
+        """Escalate single-track failures through alt client, cookies, and search."""
+        can_escalate = (
+            _is_extraction_or_format_error(msg)
+            or _is_bot_or_403_error(msg)
+            or _is_age_or_unavailable_error(msg)
+        )
+        if not can_escalate:
+            raise FatalDownloadError(msg) from exc
+
+        # Step 2: YT Cliente Alternativo (android_vr,tv)
+        if not state.get("used_alt_client"):
+            state["used_alt_client"] = True
+            self._emit_strategy_log(
+                on_progress,
+                "[YT Cliente Alternativo] Reintentando con player_client=android_vr,tv",
+                current_track=state.get("track_label"),
+            )
+            alt_opts = dict(opts)
+            alt_opts.pop("cookiefile", None)
+            alt_opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "tv"]}}
+            state["current_opts"] = alt_opts
+            capture_logger.reset()
+            return True
+
+        # Step 3: YT + Cookies (only if cookies.txt exists)
+        if not state.get("used_cookies_file"):
+            state["used_cookies_file"] = True
+            cookies_path = resolve_cookies_file(getattr(request, "cookies_file", None))
+            if cookies_path and state["current_opts"].get("cookiefile") != cookies_path:
+                self._emit_strategy_log(
+                    on_progress,
+                    f"[YT + Cookies] Reintentando URL directa con cookies: {cookies_path}",
+                    current_track=state.get("track_label"),
+                )
+                cookie_opts = {k: v for k, v in opts.items() if k != "extractor_args"}
+                cookie_opts["cookiefile"] = cookies_path
+                state["current_opts"] = cookie_opts
+                capture_logger.reset()
+                return True
+
+        # Steps 4 & 5: YT Búsqueda por Título -> SoundCloud
+        return "escalate_search"
+
+    def _handle_playlist_extract_exception(
+        self,
+        *,
+        exc: Exception,
+        msg: str,
+        state: dict[str, Any],
+        opts: dict[str, Any],
+        request: DownloadRequest,
+        capture_logger: _YtdlpCaptureLogger,
+        failed: list[dict[str, str]],
+    ) -> bool:
+        """Handle playlist-level extract_info exceptions with cookie/client fallbacks."""
+        current_opts = state["current_opts"]
+        if (
+            (_is_bot_or_403_error(msg) or _is_age_or_unavailable_error(msg))
+            and not current_opts.get("cookiefile")
+            and not state.get("used_cookies_file")
+        ):
+            cookies_path = resolve_cookies_file(getattr(request, "cookies_file", None))
+            if cookies_path:
+                state["used_cookies_file"] = True
+                capture_logger.reset()
+                state["current_opts"] = {**current_opts, "cookiefile": cookies_path}
+                return True
+
+        if _is_bot_or_403_error(msg) and not state["used_secondary_client"]:
+            state["used_secondary_client"] = True
+            capture_logger.reset()
+            state["current_opts"] = {
+                **opts,
+                "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
+            }
+            return True
+
+        lower = msg.lower()
+        if any(marker in lower for marker in _FATAL_ERROR_MARKERS):
+            raise FatalDownloadError(msg) from exc
+        failed.append({"id": "playlist", "reason": _clean_ytdlp_error_line(msg) or msg})
+        return False
+
     def _handle_extract_exception(
         self,
         *,
@@ -629,80 +723,92 @@ class YtDlpAdapter:
             return True
 
         if not request.is_playlist:
-            can_escalate = (
-                _is_extraction_or_format_error(msg)
-                or _is_bot_or_403_error(msg)
-                or _is_age_or_unavailable_error(msg)
+            return self._escalate_single_track_exception(
+                exc=exc,
+                msg=msg,
+                state=state,
+                opts=opts,
+                request=request,
+                capture_logger=capture_logger,
+                on_progress=on_progress,
             )
-            if can_escalate:
-                # Step 2: YT Cliente Alternativo (android_vr,tv)
-                if not state.get("used_alt_client"):
-                    state["used_alt_client"] = True
-                    self._emit_strategy_log(
-                        on_progress,
-                        "[YT Cliente Alternativo] Reintentando con player_client=android_vr,tv",
-                        current_track=state.get("track_label"),
-                    )
-                    alt_opts = dict(opts)
-                    alt_opts.pop("cookiefile", None)
-                    alt_opts["extractor_args"] = {
-                        "youtube": {"player_client": ["android_vr", "tv"]}
-                    }
-                    state["current_opts"] = alt_opts
-                    capture_logger.reset()
-                    return True
+        return self._handle_playlist_extract_exception(
+            exc=exc,
+            msg=msg,
+            state=state,
+            opts=opts,
+            request=request,
+            capture_logger=capture_logger,
+            failed=failed,
+        )
 
-                # Step 3: YT + Cookies (only if cookies.txt exists)
-                if not state.get("used_cookies_file"):
-                    state["used_cookies_file"] = True
-                    cookies_path = resolve_cookies_file(
-                        getattr(request, "cookies_file", None)
-                    )
-                    if cookies_path and current_opts.get("cookiefile") != cookies_path:
-                        self._emit_strategy_log(
-                            on_progress,
-                            f"[YT + Cookies] Reintentando URL directa con cookies: {cookies_path}",
-                            current_track=state.get("track_label"),
-                        )
-                        cookie_opts = {
-                            k: v for k, v in opts.items() if k != "extractor_args"
-                        }
-                        cookie_opts["cookiefile"] = cookies_path
-                        state["current_opts"] = cookie_opts
-                        capture_logger.reset()
-                        return True
+    @staticmethod
+    def _init_extract_retry_state(
+        request: DownloadRequest,
+        opts: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Build mutable retry/escalation state for _extract_info_with_retries."""
+        meta0 = (
+            request.track_metadata[0]
+            if getattr(request, "track_metadata", None)
+            and isinstance(request.track_metadata[0], dict)
+            else {}
+        )
+        track_label = str(meta0.get("title") or "").strip() or None
+        return {
+            "current_opts": dict(opts),
+            "used_secondary_client": False,
+            "used_alt_client": False,
+            "used_cookies_file": False,
+            "retried_without_cookies": False,
+            "logged_direct": False,
+            "track_label": track_label,
+            "attempt": 0,
+        }
 
-                # Steps 4 & 5: YT Búsqueda por Título -> SoundCloud
-                return "escalate_search"
-
-            raise FatalDownloadError(msg) from exc
-
+    def _run_extract_once(
+        self,
+        *,
+        target_url: str,
+        request: DownloadRequest,
+        opts: dict[str, Any],
+        retry_state: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        stalled_flag: threading.Event,
+        on_progress: Callable[[ProgressSnapshot], None] | None,
+    ) -> tuple[Any, bool]:
+        """Execute one yt-dlp extract_info attempt; return (info, should_retry)."""
         if (
-            (_is_bot_or_403_error(msg) or _is_age_or_unavailable_error(msg))
-            and not current_opts.get("cookiefile")
-            and not state.get("used_cookies_file")
+            not request.is_playlist
+            and not retry_state["logged_direct"]
+            and not target_url.lower().startswith(("ytsearch", "scsearch"))
         ):
-            cookies_path = resolve_cookies_file(getattr(request, "cookies_file", None))
-            if cookies_path:
-                state["used_cookies_file"] = True
-                capture_logger.reset()
-                state["current_opts"] = {**current_opts, "cookiefile": cookies_path}
-                return True
+            retry_state["logged_direct"] = True
+            self._emit_strategy_log(
+                on_progress,
+                f"[YT Directo] Descargando URL directa: {target_url}",
+                current_track=retry_state.get("track_label"),
+            )
+        with self._ydl_factory(retry_state["current_opts"]) as ydl:
+            info = ydl.extract_info(target_url, download=True)
+        if stalled_flag.is_set():
+            raise StalledDownloadError("Stalled heartbeat (>20s sin avance)")
 
-        if _is_bot_or_403_error(msg) and not state["used_secondary_client"]:
-            state["used_secondary_client"] = True
+        entries_check = info.get("entries") if isinstance(info, dict) else None
+        if (
+            entries_check is not None
+            and any(e is None for e in entries_check)
+            and capture_logger.has_bot_or_403_error()
+            and not retry_state["used_secondary_client"]
+        ):
+            retry_state["used_secondary_client"] = True
             capture_logger.reset()
-            state["current_opts"] = {
+            retry_state["current_opts"] = {
                 **opts,
                 "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
             }
-            return True
-
-        lower = msg.lower()
-        if any(marker in lower for marker in _FATAL_ERROR_MARKERS):
-            raise FatalDownloadError(msg) from exc
-        failed.append({"id": "playlist", "reason": _clean_ytdlp_error_line(msg) or msg})
-        return False
+            return None, True
+        return info, False
 
     def _extract_info_with_retries(
         self,
@@ -719,60 +825,24 @@ class YtDlpAdapter:
         staging_dir: Path | None = None,
     ) -> Any:
         """Run yt-dlp extract_info with cookie fallback, client fallback, and retries."""
-        meta0 = (
-            request.track_metadata[0]
-            if getattr(request, "track_metadata", None)
-            and isinstance(request.track_metadata[0], dict)
-            else {}
-        )
-        track_label = str(meta0.get("title") or "").strip() or None
-        retry_state: dict[str, Any] = {
-            "current_opts": dict(opts),
-            "used_secondary_client": False,
-            "used_alt_client": False,
-            "used_cookies_file": False,
-            "retried_without_cookies": False,
-            "logged_direct": False,
-            "track_label": track_label,
-            "attempt": 0,
-        }
-
+        retry_state = self._init_extract_retry_state(request, opts)
         while True:
             if is_cancelled():
                 raise CancelledDownloadError("Download cancelled by user.")
             if stalled_flag.is_set():
                 stalled_flag.clear()
                 touch_heartbeat()
-            if (
-                not request.is_playlist
-                and not retry_state["logged_direct"]
-                and not target_url.lower().startswith(("ytsearch", "scsearch"))
-            ):
-                retry_state["logged_direct"] = True
-                self._emit_strategy_log(
-                    on_progress,
-                    f"[YT Directo] Descargando URL directa: {target_url}",
-                    current_track=track_label,
-                )
             try:
-                with self._ydl_factory(retry_state["current_opts"]) as ydl:
-                    info = ydl.extract_info(target_url, download=True)
-                if stalled_flag.is_set():
-                    raise StalledDownloadError("Stalled heartbeat (>20s sin avance)")
-
-                entries_check = info.get("entries") if isinstance(info, dict) else None
-                if (
-                    entries_check is not None
-                    and any(e is None for e in entries_check)
-                    and capture_logger.has_bot_or_403_error()
-                    and not retry_state["used_secondary_client"]
-                ):
-                    retry_state["used_secondary_client"] = True
-                    capture_logger.reset()
-                    retry_state["current_opts"] = {
-                        **opts,
-                        "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
-                    }
+                info, should_retry = self._run_extract_once(
+                    target_url=target_url,
+                    request=request,
+                    opts=opts,
+                    retry_state=retry_state,
+                    capture_logger=capture_logger,
+                    stalled_flag=stalled_flag,
+                    on_progress=on_progress,
+                )
+                if should_retry:
                     continue
                 return info
             except CancelledDownloadError:
