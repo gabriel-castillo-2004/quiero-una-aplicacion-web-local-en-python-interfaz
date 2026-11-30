@@ -22,8 +22,11 @@ _DEFAULT_TELEMETRY: dict[str, Any] = {
     "quarantine_count": 0,
     "completed_count": 0,
     "pending_count": 0,
+    "active_downloads": 0,
     "eta_seconds": 0.0,
     "failure_causes": [],
+    "failed_tracks": [],
+    "live_logs": [],
     "workers": [],
     "circuit_breaker": {
         "state": "CLOSED",

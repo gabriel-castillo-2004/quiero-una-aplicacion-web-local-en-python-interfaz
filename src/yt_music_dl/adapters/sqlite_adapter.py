@@ -101,6 +101,8 @@ class SqlitePersistenceAdapter:
                     total_ms REAL NOT NULL DEFAULT 0,
                     error_category TEXT,
                     error_detail TEXT,
+                    failed_stage TEXT NOT NULL DEFAULT '',
+                    ytdlp_command TEXT NOT NULL DEFAULT '',
                     latency_state TEXT NOT NULL DEFAULT 'HEALTHY',
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL,
@@ -108,6 +110,18 @@ class SqlitePersistenceAdapter:
                 )
                 """
             )
+            existing_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(queue_items)").fetchall()
+            }
+            if "failed_stage" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE queue_items ADD COLUMN failed_stage TEXT NOT NULL DEFAULT ''"
+                )
+            if "ytdlp_command" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE queue_items ADD COLUMN ytdlp_command TEXT NOT NULL DEFAULT ''"
+                )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS cover_cache (
@@ -473,6 +487,8 @@ class SqlitePersistenceAdapter:
         total_ms: float | None = None,
         error_category: str | None = None,
         error_detail: str | None = None,
+        failed_stage: str | None = None,
+        ytdlp_command: str | None = None,
         latency_state: str | None = None,
     ) -> None:
         """Update status, timings, or error details for queue items of a job."""
@@ -487,6 +503,8 @@ class SqlitePersistenceAdapter:
             "total_ms": total_ms,
             "error_category": error_category,
             "error_detail": error_detail,
+            "failed_stage": failed_stage,
+            "ytdlp_command": ytdlp_command,
             "latency_state": latency_state,
         }
         for col, val in field_map.items():
@@ -614,6 +632,30 @@ class SqlitePersistenceAdapter:
                 """
             ).fetchall()
 
+            failed_rows = conn.execute(
+                """
+                SELECT
+                    job_id,
+                    track_index,
+                    video_id,
+                    title,
+                    url,
+                    dest_dir,
+                    audio_format,
+                    status,
+                    error_category,
+                    error_detail,
+                    failed_stage,
+                    ytdlp_command,
+                    updated_at
+                FROM queue_items
+                WHERE status IN ('QUARANTINE', 'FAILED')
+                   OR (error_detail IS NOT NULL AND error_detail != '')
+                ORDER BY updated_at DESC, id DESC
+                LIMIT 50
+                """
+            ).fetchall()
+
         completed_count = int((agg["completed_count"] or 0) if agg else 0)
         quarantine_count = int((agg["quarantine_count"] or 0) if agg else 0)
         pending_count = int((agg["pending_count"] or 0) if agg else 0)
@@ -641,6 +683,46 @@ class SqlitePersistenceAdapter:
             }
             for r in cause_rows
         ]
+        failed_tracks: list[dict[str, Any]] = []
+        for r in failed_rows:
+            detail_str = str(r["error_detail"] or "")
+            cat_str = str(r["error_category"] or "UNKNOWN")
+            raw_stage = str(r["failed_stage"] or "").strip()
+            if not raw_stage:
+                lower_det = detail_str.lower()
+                if cat_str == "FFMPEG_ERROR" or "ffmpeg" in lower_det or "ffprobe" in lower_det:
+                    raw_stage = "FFmpeg"
+                elif "soundcloud" in lower_det or "scsearch" in lower_det:
+                    raw_stage = "SoundCloud"
+                elif "cookie" in lower_det:
+                    raw_stage = "YT+Cookies"
+                else:
+                    raw_stage = "YT"
+            url_str = str(r["url"] or "")
+            title_str = str(r["title"] or "") or url_str or str(r["video_id"] or "Pista desconocida")
+            fmt_str = str(r["audio_format"] or "mp3")
+            cmd_str = str(r["ytdlp_command"] or "").strip()
+            if not cmd_str:
+                target_arg = url_str or title_str
+                cmd_str = f'yt-dlp -f "bestaudio/best" -x --audio-format {fmt_str} "{target_arg}"'
+            failed_tracks.append(
+                {
+                    "job_id": str(r["job_id"] or ""),
+                    "track_index": int(r["track_index"] or 0),
+                    "video_id": str(r["video_id"] or ""),
+                    "title": title_str,
+                    "query": title_str,
+                    "url": url_str,
+                    "dest_dir": str(r["dest_dir"] or ""),
+                    "audio_format": fmt_str,
+                    "status": str(r["status"] or "QUARANTINE"),
+                    "error_category": cat_str,
+                    "failed_stage": raw_stage,
+                    "error_detail": detail_str,
+                    "ytdlp_command": cmd_str,
+                    "updated_at": float(r["updated_at"] or 0.0),
+                }
+            )
         return {
             "avg_track_ms": round(avg_track_ms, 1),
             "avg_extract_ms": round(avg_extract_ms, 1),
@@ -652,6 +734,7 @@ class SqlitePersistenceAdapter:
             "completed_count": completed_count,
             "pending_count": pending_count,
             "failure_causes": failure_causes,
+            "failed_tracks": failed_tracks,
         }
 
     def get_cached_cover(self, cache_key: str) -> dict[str, Any] | None:
