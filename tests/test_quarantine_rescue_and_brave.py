@@ -271,9 +271,9 @@ def test_build_ytdlp_options_cookie_free_and_antiblock_defaults(
     )
     assert "cookiefile" not in opts
     assert "cookiesfrombrowser" not in opts
-    assert opts.get("sleep_interval") == 3
-    assert opts.get("max_sleep_interval") == 6
-    assert opts.get("sleep_interval_requests") == 1.5
+    assert opts.get("sleep_interval") == 1
+    assert opts.get("max_sleep_interval") == 2.5
+    assert opts.get("sleep_interval_requests") == 0.75
     assert opts.get("extractor_args") == {"youtube": {"player_client": ["android_vr", "ios"]}}
 
 
@@ -352,9 +352,9 @@ def test_playlist_uses_flat_playlist_and_ytsearch1_without_direct_music_url_or_c
         assert "cookiefile" not in o
         assert "cookiesfrombrowser" not in o
         assert o.get("extractor_args") == {"youtube": {"player_client": ["android_vr", "ios"]}}
-        assert o.get("sleep_interval") == 3
-        assert o.get("max_sleep_interval") == 6
-        assert o.get("sleep_interval_requests") == 1.5
+        assert o.get("sleep_interval") == 1
+        assert o.get("max_sleep_interval") == 2.5
+        assert o.get("sleep_interval_requests") == 0.75
 
     assert len(manifest.failed) == 0
     assert len(manifest.downloaded) == 2

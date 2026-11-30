@@ -153,11 +153,11 @@
           </label>
 
           <label class="field">
-            <span class="field-label">Descargas simultáneas</span>
+            <span class="field-label">Workers simultáneos</span>
             <select id="concurrency-select" name="concurrency">
-              <option value="1" selected>1 descarga simultánea</option>
-              <option value="2">2 descargas simultáneas</option>
-              <option value="3">3 descargas simultáneas</option>
+              <option value="1">1 worker simultáneo</option>
+              <option value="2">2 workers simultáneos</option>
+              <option value="3" selected>3 workers simultáneos</option>
             </select>
           </label>
         </div>
@@ -306,6 +306,14 @@
           <span class="sub">Latencia, rendimiento del motor, cuarentena y estado del entorno</span>
         </div>
         <div class="section-header-actions">
+          <label class="field telemetry-workers-field" for="telemetry-workers-select">
+            <span class="field-label">Workers simultáneos</span>
+            <select id="telemetry-workers-select" name="workers" aria-label="Workers simultáneos">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3" selected>3</option>
+            </select>
+          </label>
           <button id="copy-telemetry-report-btn" type="button" class="btn-secondary btn-xs">Copiar reporte técnico</button>
           <button id="telemetry-refresh-btn" type="button" class="btn-secondary btn-xs">Actualizar</button>
         </div>

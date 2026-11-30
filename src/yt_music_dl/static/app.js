@@ -76,6 +76,7 @@ const libraryQueueToggleBtn = document.getElementById('library-queue-toggle-btn'
 const libraryQueueList = document.getElementById('library-queue-list');
 const copyTelemetryReportBtn = document.getElementById('copy-telemetry-report-btn');
 const telemetryRefreshBtn = document.getElementById('telemetry-refresh-btn');
+const telemetryWorkersSelect = document.getElementById('telemetry-workers-select');
 const kpiAvgTrack = document.getElementById('kpi-avg-track');
 const kpiBreakdown = document.getElementById('kpi-breakdown');
 const kpiTpm = document.getElementById('kpi-tpm');
@@ -2297,6 +2298,37 @@ if (tabLibrary) {
 if (tabTelemetry) {
   tabTelemetry.addEventListener('click', () => switchViewTab('telemetry'));
 }
+async function updateLiveWorkers(rawVal) {
+  const workers = Math.max(1, Math.min(Number.parseInt(rawVal, 10) || 3, 3));
+  if (concurrencySelect) concurrencySelect.value = String(workers);
+  if (telemetryWorkersSelect) telemetryWorkersSelect.value = String(workers);
+  try {
+    const res = await fetch('/api/telemetry/workers', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ workers }),
+    });
+    if (res.ok) {
+      await loadTelemetry();
+    }
+  } catch (_) {
+  }
+}
+
+if (concurrencySelect) {
+  concurrencySelect.addEventListener('change', (e) => {
+    updateLiveWorkers(e.target.value);
+  });
+}
+if (telemetryWorkersSelect) {
+  telemetryWorkersSelect.addEventListener('change', (e) => {
+    updateLiveWorkers(e.target.value);
+  });
+}
+
 if (telemetryRefreshBtn) {
   telemetryRefreshBtn.addEventListener('click', () => {
     loadTelemetry();

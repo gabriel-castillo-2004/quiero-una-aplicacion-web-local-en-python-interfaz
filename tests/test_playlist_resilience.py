@@ -121,9 +121,9 @@ def test_build_ytdlp_options_sets_sleep_intervals_and_retries(tmp_path: Path) ->
         archive_path=tmp_path / "archive.txt",
         progress_hook=lambda _d: None,
     )
-    assert opts["sleep_interval_requests"] == 1.5
-    assert opts["sleep_interval"] == 3
-    assert opts["max_sleep_interval"] == 6
+    assert opts["sleep_interval_requests"] == 0.75
+    assert opts["sleep_interval"] == 1
+    assert opts["max_sleep_interval"] == 2.5
     assert opts["extractor_args"] == {"youtube": {"player_client": ["android_vr", "ios"]}}
     assert "cookiefile" not in opts
     assert "cookiesfrombrowser" not in opts

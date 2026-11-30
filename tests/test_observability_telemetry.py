@@ -303,27 +303,30 @@ def test_circuit_breaker_progressive_cooldown_and_reset() -> None:
     assert cb.effective_concurrency == 3
     assert cb.snapshot()["state"] == "CLOSED"
 
-    cb.record_throttle()
-    cb.record_throttle()
-    assert cb.effective_concurrency == 3
-    assert cb.snapshot()["state"] == "CLOSED"
-
     snap1 = cb.record_throttle()
     assert snap1["state"] == "OPEN"
     assert snap1["effective_concurrency"] == 1
-    assert snap1["cooldown_seconds"] == 15.0
+    assert snap1["cooldown_seconds"] == 60.0
+    assert snap1["consecutive_throttles"] == 1
 
     snap2 = cb.record_throttle()
-    assert snap2["cooldown_seconds"] == 30.0
+    assert snap2["state"] == "OPEN"
+    assert snap2["effective_concurrency"] == 1
+    assert snap2["cooldown_seconds"] == 60.0
+    assert snap2["consecutive_throttles"] == 2
 
     snap3 = cb.record_throttle()
+    assert snap3["state"] == "OPEN"
+    assert snap3["effective_concurrency"] == 1
     assert snap3["cooldown_seconds"] == 60.0
+    assert snap3["consecutive_throttles"] == 3
 
     cb.record_success()
     reset_snap = cb.snapshot()
     assert reset_snap["state"] == "CLOSED"
     assert reset_snap["effective_concurrency"] == 3
     assert reset_snap["cooldown_seconds"] == 0.0
+    assert reset_snap["consecutive_throttles"] == 0
 
 
 def test_cover_cache_persistence_and_dedup(tmp_path: Path) -> None:

@@ -142,6 +142,21 @@ def _is_bot_or_403_error(msg: str) -> bool:
     return any(marker in lower for marker in _BOT_OR_403_MARKERS)
 
 
+_SEARCH_PARENS_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+_SEARCH_FEAT_RE = re.compile(r"\b(?:feat\.?|ft\.?|featuring)\b.*$", re.IGNORECASE)
+
+
+def _clean_search_title(title: str) -> str:
+    """Strip parenthetical/bracketed tags and feat. clauses for cleaner search queries."""
+    raw = (title or "").strip()
+    if not raw:
+        return ""
+    cleaned = _SEARCH_PARENS_RE.sub(" ", raw)
+    cleaned = _SEARCH_FEAT_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -,").strip()
+    return cleaned or raw
+
+
 def _clean_ytdlp_error_line(raw: str) -> str:
     """Extract a concise, human-readable error line from yt-dlp/ffmpeg stderr output."""
     cleaned = _ANSI_RE.sub("", raw or "").strip()
@@ -346,9 +361,9 @@ def build_ytdlp_options(
         "ignoreerrors": request.is_playlist,
         "quiet": True,
         "no_warnings": True,
-        "sleep_interval_requests": 1.5,
-        "sleep_interval": 3,
-        "max_sleep_interval": 6,
+        "sleep_interval_requests": 0.75,
+        "sleep_interval": 1,
+        "max_sleep_interval": 2.5,
         "retries": 3,
         "fragment_retries": 3,
         "progress_hooks": [progress_hook],
@@ -967,25 +982,14 @@ class YtDlpAdapter:
             return search_info
         return None
 
-    def _download_track_via_search(
-        self,
+    @staticmethod
+    def _build_search_track_options(
         *,
-        title: str,
-        artist: str,
-        track_id: str,
         orig_index: int,
         playlist_folder: str | None,
-        playlist_id: Any,
         staging_dir: Path,
         base_opts: dict[str, Any],
-        capture_logger: _YtdlpCaptureLogger,
-        is_cancelled: Callable[[], bool],
-    ) -> tuple[dict[str, Any] | None, str | None]:
-        """Download a single track via ytsearch1: with automatic scsearch1: fallback."""
-        clean_artist = artist.strip()
-        yt_query = f"{clean_artist} - {title} audio" if clean_artist else f"{title} audio"
-        yt_url = f"ytsearch1:{yt_query}"
-
+    ) -> dict[str, Any]:
         track_opts: dict[str, Any] = {
             k: v
             for k, v in base_opts.items()
@@ -994,35 +998,48 @@ class YtDlpAdapter:
         track_opts["noplaylist"] = True
         track_opts["ignoreerrors"] = False
         track_opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "ios"]}}
-        track_opts["sleep_interval"] = 3
-        track_opts["max_sleep_interval"] = 6
-        track_opts["sleep_interval_requests"] = 1.5
+        track_opts["sleep_interval"] = 1
+        track_opts["max_sleep_interval"] = 2.5
+        track_opts["sleep_interval_requests"] = 0.75
         if playlist_folder:
             track_opts["outtmpl"] = str(
                 staging_dir / playlist_folder / f"{orig_index:02d} - %(title)s.%(ext)s"
             )
         else:
             track_opts["outtmpl"] = str(staging_dir / "Sencillos" / "%(title)s.%(ext)s")
+        return track_opts
 
-        yt_reason: str | None = None
+    def _try_yt_search_client(
+        self,
+        *,
+        yt_url: str,
+        client_list: list[str],
+        track_opts: dict[str, Any],
+        track_id: str,
+        playlist_id: Any,
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        attempt_opts = dict(track_opts)
+        attempt_opts["extractor_args"] = {"youtube": {"player_client": client_list}}
         attempt = 0
         while True:
             if is_cancelled():
                 raise CancelledDownloadError("Download cancelled by user.")
             capture_logger.reset()
             try:
-                with self._ydl_factory(dict(track_opts)) as ydl:
+                with self._ydl_factory(dict(attempt_opts)) as ydl:
                     yt_info = ydl.extract_info(yt_url, download=True)
                 entry = self._extract_first_search_entry(yt_info, playlist_id)
                 if entry is not None and not capture_logger.has_bot_or_403_error():
                     return entry, None
-                yt_reason = (
+                reason = (
                     capture_logger.get_error(track_id)
                     or capture_logger.pop_next_error()
                     or capture_logger.last_error
                     or "Video unavailable"
                 )
-                break
+                return None, reason
             except (CancelledDownloadError, StalledDownloadError):
                 raise
             except Exception as exc:
@@ -1038,55 +1055,102 @@ class YtDlpAdapter:
                     if is_cancelled():
                         raise CancelledDownloadError("Download cancelled by user.")
                     continue
-                yt_reason = _clean_ytdlp_error_line(msg) or msg
-                break
+                return None, _clean_ytdlp_error_line(msg) or msg
 
-        lower_reason = (yt_reason or "").lower()
-        local_fatal = ("ffmpeg", "ffprobe", "permission denied", "no space left", "read-only file system")
-        if any(marker in lower_reason for marker in local_fatal):
-            return None, yt_reason
-
-        if is_cancelled():
-            raise CancelledDownloadError("Download cancelled by user.")
-
-        sc_query = f"{clean_artist} - {title}" if clean_artist else title
-        sc_url = f"scsearch1:{sc_query}"
-        sc_opts = dict(track_opts)
+    def _try_soundcloud_search(
+        self,
+        *,
+        sc_url: str,
+        track_opts: dict[str, Any],
+        playlist_id: Any,
+        capture_logger: _YtdlpCaptureLogger,
+    ) -> dict[str, Any] | None:
         capture_logger.reset()
         try:
-            with self._ydl_factory(sc_opts) as ydl:
+            with self._ydl_factory(dict(track_opts)) as ydl:
                 sc_info = ydl.extract_info(sc_url, download=True)
-            sc_entry = self._extract_first_search_entry(sc_info, playlist_id)
-            if sc_entry is not None:
-                return sc_entry, None
+            return self._extract_first_search_entry(sc_info, playlist_id)
         except (CancelledDownloadError, StalledDownloadError):
             raise
         except Exception as exc:
             logger.debug("SoundCloud fallback failed for %s: %s", sc_url, exc)
+            return None
 
+    def _download_track_via_search(
+        self,
+        *,
+        title: str,
+        artist: str,
+        track_id: str,
+        orig_index: int,
+        playlist_folder: str | None,
+        playlist_id: Any,
+        staging_dir: Path,
+        base_opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Download a single track via ytsearch1: with tv,web and scsearch1: fallbacks."""
+        clean_artist = artist.strip()
+        search_title = _clean_search_title(title) or title.strip()
+        yt_query = f"{clean_artist} - {search_title} audio" if clean_artist else f"{search_title} audio"
+        yt_url = f"ytsearch1:{yt_query}"
+        track_opts = self._build_search_track_options(
+            orig_index=orig_index,
+            playlist_folder=playlist_folder,
+            staging_dir=staging_dir,
+            base_opts=base_opts,
+        )
+
+        yt_reason: str | None = None
+        local_fatal = ("ffmpeg", "ffprobe", "permission denied", "no space left", "read-only file system")
+        for client_list in (["android_vr", "ios"], ["tv", "web"]):
+            if client_list == ["tv", "web"] and "failed to extract media information" not in (yt_reason or "").lower():
+                break
+            entry, yt_reason = self._try_yt_search_client(
+                yt_url=yt_url,
+                client_list=client_list,
+                track_opts=track_opts,
+                track_id=track_id,
+                playlist_id=playlist_id,
+                capture_logger=capture_logger,
+                is_cancelled=is_cancelled,
+            )
+            if entry is not None:
+                return entry, None
+            if any(marker in (yt_reason or "").lower() for marker in local_fatal):
+                return None, yt_reason
+
+        if is_cancelled():
+            raise CancelledDownloadError("Download cancelled by user.")
+
+        sc_query = f"{clean_artist} - {search_title}" if clean_artist else search_title
+        sc_entry = self._try_soundcloud_search(
+            sc_url=f"scsearch1:{sc_query}",
+            track_opts=track_opts,
+            playlist_id=playlist_id,
+            capture_logger=capture_logger,
+        )
+        if sc_entry is not None:
+            return sc_entry, None
         return None, yt_reason or "Video unavailable"
 
-    def _download_playlist_cookie_free(
+    def _extract_playlist_entries(
         self,
         *,
         target_url: str,
         request: DownloadRequest,
-        staging_dir: Path,
-        base_opts: dict[str, Any],
         capture_logger: _YtdlpCaptureLogger,
-        seen_archive_before: set[str],
-        is_cancelled: Callable[[], bool],
-    ) -> DownloadManifest:
-        """Extract playlist metadata via --flat-playlist and download each track via ytsearch1:/scsearch1:."""
+    ) -> tuple[dict[str, Any] | None, list[Any] | None, str | None]:
         flat_opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
             "extract_flat": True,
             "skip_download": True,
             "ignoreerrors": True,
-            "sleep_interval_requests": 1.5,
-            "sleep_interval": 3,
-            "max_sleep_interval": 6,
+            "sleep_interval_requests": 0.75,
+            "sleep_interval": 1,
+            "max_sleep_interval": 2.5,
             "extractor_args": {"youtube": {"player_client": ["android_vr", "ios"]}},
             "logger": capture_logger,
         }
@@ -1102,18 +1166,131 @@ class YtDlpAdapter:
             if any(m in flat_error.lower() for m in _FATAL_ERROR_MARKERS) and not request.track_metadata:
                 raise FatalDownloadError(flat_error) from exc
 
+        raw_entries = flat_info.get("entries") if isinstance(flat_info, dict) else None
+        if raw_entries is None and request.track_metadata:
+            raw_entries = list(request.track_metadata)
+        info_dict = flat_info if isinstance(flat_info, dict) else None
+        return info_dict, raw_entries, flat_error
+
+    @staticmethod
+    def _build_metadata_lookups(
+        track_metadata: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    ) -> tuple[dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
         metadata_by_index: dict[int, dict[str, Any]] = {}
         metadata_by_pos: dict[int, dict[str, Any]] = {}
-        for pos, meta in enumerate(request.track_metadata, start=1):
+        for pos, meta in enumerate(track_metadata, start=1):
             if isinstance(meta, dict):
                 metadata_by_pos[pos] = meta
                 raw_idx = meta.get("index")
                 if isinstance(raw_idx, int):
                     metadata_by_index[raw_idx] = meta
+        return metadata_by_index, metadata_by_pos
 
-        raw_entries = flat_info.get("entries") if isinstance(flat_info, dict) else None
-        if raw_entries is None and request.track_metadata:
-            raw_entries = list(request.track_metadata)
+    def _process_cookie_free_item(
+        self,
+        *,
+        idx: int,
+        entry: Any,
+        request: DownloadRequest,
+        metadata_by_index: dict[int, dict[str, Any]],
+        metadata_by_pos: dict[int, dict[str, Any]],
+        seen_archive_before: set[str],
+        playlist_folder: str,
+        playlist_id: Any,
+        staging_dir: Path,
+        base_opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+    ) -> tuple[str, Any, TrackResult]:
+        orig_index = (
+            request.selected_tracks[idx - 1]
+            if request.selected_tracks and idx - 1 < len(request.selected_tracks)
+            else idx
+        )
+        meta = metadata_by_index.get(orig_index) or metadata_by_pos.get(idx) or {}
+        entry_dict = entry if isinstance(entry, dict) else {}
+
+        vid = str(entry_dict.get("id") or meta.get("id") or f"track-{orig_index}")
+        raw_title = str(entry_dict.get("title") or meta.get("title") or f"Pista {orig_index}")
+        title = clean_track_title(raw_title) or raw_title
+        artist = str(
+            entry_dict.get("artist")
+            or entry_dict.get("uploader")
+            or entry_dict.get("channel")
+            or meta.get("artist")
+            or meta.get("uploader")
+            or meta.get("channel")
+            or ""
+        ).strip()
+        track_url = entry_dict.get("webpage_url") or entry_dict.get("url") or meta.get("url")
+        url_str = str(track_url) if track_url else None
+
+        if vid in seen_archive_before:
+            return "skipped", vid, TrackResult(track_id=vid, title=title, status="skipped", url=url_str)
+
+        if not title or title.startswith("Pista "):
+            reason = (
+                capture_logger.get_error(vid)
+                or capture_logger.pop_next_error()
+                or capture_logger.last_error
+                or "Video unavailable or private"
+            )
+            return (
+                "failed",
+                {"id": vid, "title": title, "reason": reason},
+                TrackResult(track_id=vid, title=title, status="failed", reason=reason, url=url_str),
+            )
+
+        found_entry, err_reason = self._download_track_via_search(
+            title=title,
+            artist=artist,
+            track_id=vid,
+            orig_index=orig_index,
+            playlist_folder=playlist_folder,
+            playlist_id=playlist_id,
+            staging_dir=staging_dir,
+            base_opts=base_opts,
+            capture_logger=capture_logger,
+            is_cancelled=is_cancelled,
+        )
+        if found_entry is not None:
+            final_vid = str(found_entry.get("id") or vid)
+            final_url = found_entry.get("webpage_url") or found_entry.get("url") or track_url
+            return (
+                "downloaded",
+                title,
+                TrackResult(
+                    track_id=final_vid,
+                    title=title,
+                    status="downloaded",
+                    url=str(final_url) if final_url else None,
+                ),
+            )
+
+        reason = err_reason or "Video unavailable"
+        return (
+            "failed",
+            {"id": vid, "title": title, "reason": reason},
+            TrackResult(track_id=vid, title=title, status="failed", reason=reason, url=url_str),
+        )
+
+    def _download_playlist_cookie_free(
+        self,
+        *,
+        target_url: str,
+        request: DownloadRequest,
+        staging_dir: Path,
+        base_opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        seen_archive_before: set[str],
+        is_cancelled: Callable[[], bool],
+    ) -> DownloadManifest:
+        """Extract playlist metadata via --flat-playlist and download each track via ytsearch1:/scsearch1:."""
+        flat_info, raw_entries, flat_error = self._extract_playlist_entries(
+            target_url=target_url,
+            request=request,
+            capture_logger=capture_logger,
+        )
         if raw_entries is None:
             if flat_error:
                 return DownloadManifest(
@@ -1124,8 +1301,9 @@ class YtDlpAdapter:
                 )
             raise FatalDownloadError("Failed to extract playlist metadata.")
 
-        playlist_id = flat_info.get("id") if isinstance(flat_info, dict) else None
-        raw_pl_title = (flat_info.get("title") if isinstance(flat_info, dict) else None) or "Playlist"
+        metadata_by_index, metadata_by_pos = self._build_metadata_lookups(request.track_metadata)
+        playlist_id = flat_info.get("id") if flat_info else None
+        raw_pl_title = (flat_info.get("title") if flat_info else None) or "Playlist"
         playlist_folder = clean_track_title(str(raw_pl_title)) or str(raw_pl_title)
 
         downloaded: list[str] = []
@@ -1136,71 +1314,13 @@ class YtDlpAdapter:
         for idx, entry in enumerate(raw_entries, start=1):
             if is_cancelled():
                 raise CancelledDownloadError("Download cancelled by user.")
-            orig_index = (
-                request.selected_tracks[idx - 1]
-                if request.selected_tracks and idx - 1 < len(request.selected_tracks)
-                else idx
-            )
-            if request.selected_tracks and isinstance(entry, dict) and entry.get("index") is None:
-                if orig_index not in request.selected_tracks and idx not in request.selected_tracks:
-                    pass
-            meta = metadata_by_index.get(orig_index) or metadata_by_pos.get(idx) or {}
-            entry_dict = entry if isinstance(entry, dict) else {}
-
-            vid = str(entry_dict.get("id") or meta.get("id") or f"track-{orig_index}")
-            raw_title = str(entry_dict.get("title") or meta.get("title") or f"Pista {orig_index}")
-            title = clean_track_title(raw_title) or raw_title
-            artist = str(
-                entry_dict.get("artist")
-                or entry_dict.get("uploader")
-                or entry_dict.get("channel")
-                or meta.get("artist")
-                or meta.get("uploader")
-                or meta.get("channel")
-                or ""
-            ).strip()
-            track_url = (
-                entry_dict.get("webpage_url")
-                or entry_dict.get("url")
-                or meta.get("url")
-            )
-
-            if vid in seen_archive_before:
-                skipped_archive.append(vid)
-                tracks.append(
-                    TrackResult(
-                        track_id=vid,
-                        title=title,
-                        status="skipped",
-                        url=str(track_url) if track_url else None,
-                    )
-                )
-                continue
-
-            if not title or title.startswith("Pista "):
-                reason = (
-                    capture_logger.get_error(vid)
-                    or capture_logger.pop_next_error()
-                    or capture_logger.last_error
-                    or "Video unavailable or private"
-                )
-                failed.append({"id": vid, "title": title, "reason": reason})
-                tracks.append(
-                    TrackResult(
-                        track_id=vid,
-                        title=title,
-                        status="failed",
-                        reason=reason,
-                        url=str(track_url) if track_url else None,
-                    )
-                )
-                continue
-
-            found_entry, err_reason = self._download_track_via_search(
-                title=title,
-                artist=artist,
-                track_id=vid,
-                orig_index=orig_index,
+            outcome, payload, track_result = self._process_cookie_free_item(
+                idx=idx,
+                entry=entry,
+                request=request,
+                metadata_by_index=metadata_by_index,
+                metadata_by_pos=metadata_by_pos,
+                seen_archive_before=seen_archive_before,
                 playlist_folder=playlist_folder,
                 playlist_id=playlist_id,
                 staging_dir=staging_dir,
@@ -1208,30 +1328,13 @@ class YtDlpAdapter:
                 capture_logger=capture_logger,
                 is_cancelled=is_cancelled,
             )
-            if found_entry is not None:
-                final_vid = str(found_entry.get("id") or vid)
-                final_url = found_entry.get("webpage_url") or found_entry.get("url") or track_url
-                downloaded.append(title)
-                tracks.append(
-                    TrackResult(
-                        track_id=final_vid,
-                        title=title,
-                        status="downloaded",
-                        url=str(final_url) if final_url else None,
-                    )
-                )
+            tracks.append(track_result)
+            if outcome == "downloaded":
+                downloaded.append(payload)
+            elif outcome == "skipped":
+                skipped_archive.append(payload)
             else:
-                reason = err_reason or "Video unavailable"
-                failed.append({"id": vid, "title": title, "reason": reason})
-                tracks.append(
-                    TrackResult(
-                        track_id=vid,
-                        title=title,
-                        status="failed",
-                        reason=reason,
-                        url=str(track_url) if track_url else None,
-                    )
-                )
+                failed.append(payload)
 
         return DownloadManifest(
             downloaded=tuple(downloaded),
@@ -1240,21 +1343,18 @@ class YtDlpAdapter:
             tracks=tuple(tracks),
         )
 
-    def download(
+    def _build_ytdlp_options(
         self,
+        *,
         request: DownloadRequest,
         staging_dir: Path,
         archive_path: Path,
+        state: dict[str, Any],
+        stalled_flag: threading.Event,
+        capture_logger: _YtdlpCaptureLogger,
         on_progress: Callable[[ProgressSnapshot], None],
         is_cancelled: Callable[[], bool],
-    ) -> DownloadManifest:
-        failed: list[dict[str, str]] = []
-        seen_archive_before = self._read_archive_ids(archive_path)
-        state = self._init_download_state()
-        stalled_flag = threading.Event()
-        stop_watchdog = threading.Event()
-
-        capture_logger = _YtdlpCaptureLogger()
+    ) -> dict[str, Any]:
         opts = build_ytdlp_options(
             request=request,
             staging_dir=staging_dir,
@@ -1274,6 +1374,101 @@ class YtDlpAdapter:
                 is_cancelled=is_cancelled,
             )
         ]
+        return opts
+
+    def _should_use_cookie_free_playlist(
+        self,
+        request: DownloadRequest,
+        target_url: str,
+    ) -> bool:
+        if not request.is_playlist or request.selected_tracks:
+            return False
+        is_ytm = "music.youtube.com" in request.url.lower()
+        if is_ytm and not request.track_metadata and self._get_cached_preview(target_url) is None:
+            return True
+        return bool(
+            request.track_metadata
+            and not is_ytm
+            and any(isinstance(m, dict) and m.get("artist") for m in request.track_metadata)
+        )
+
+    def _download_single_ytmusic_track(
+        self,
+        *,
+        target_url: str,
+        request: DownloadRequest,
+        staging_dir: Path,
+        opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+    ) -> DownloadManifest | None:
+        meta0 = request.track_metadata[0] if request.track_metadata and isinstance(request.track_metadata[0], dict) else {}
+        title = str(meta0.get("title") or "").strip()
+        artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
+        vid = str(meta0.get("id") or "track")
+        if not title:
+            flat_opts = {
+                "quiet": True,
+                "no_warnings": True,
+                "skip_download": True,
+                "extractor_args": {"youtube": {"player_client": ["android_vr", "ios"]}},
+                "logger": capture_logger,
+            }
+            with self._ydl_factory(flat_opts) as ydl:
+                single_info = ydl.extract_info(target_url, download=False)
+            if isinstance(single_info, dict):
+                title = clean_track_title(str(single_info.get("title") or "")) or str(single_info.get("title") or "")
+                artist = str(single_info.get("artist") or single_info.get("uploader") or "").strip()
+                vid = str(single_info.get("id") or vid)
+        if not title:
+            return None
+
+        found_entry, err_reason = self._download_track_via_search(
+            title=title,
+            artist=artist,
+            track_id=vid,
+            orig_index=1,
+            playlist_folder=None,
+            playlist_id=None,
+            staging_dir=staging_dir,
+            base_opts=opts,
+            capture_logger=capture_logger,
+            is_cancelled=is_cancelled,
+        )
+        if found_entry is not None:
+            return DownloadManifest(
+                downloaded=(title,),
+                skipped_archive=(),
+                failed=(),
+                tracks=(TrackResult(track_id=str(found_entry.get("id") or vid), title=title, status="downloaded"),),
+            )
+        raise FatalDownloadError(err_reason or "Video unavailable")
+
+    def download(
+        self,
+        request: DownloadRequest,
+        staging_dir: Path,
+        archive_path: Path,
+        on_progress: Callable[[ProgressSnapshot], None],
+        is_cancelled: Callable[[], bool],
+    ) -> DownloadManifest:
+        failed: list[dict[str, str]] = []
+        seen_archive_before = self._read_archive_ids(archive_path)
+        state = self._init_download_state()
+        stalled_flag = threading.Event()
+        stop_watchdog = threading.Event()
+        capture_logger = _YtdlpCaptureLogger()
+
+        opts = self._build_ytdlp_options(
+            request=request,
+            staging_dir=staging_dir,
+            archive_path=archive_path,
+            state=state,
+            stalled_flag=stalled_flag,
+            capture_logger=capture_logger,
+            on_progress=on_progress,
+            is_cancelled=is_cancelled,
+        )
         target_url = normalize_youtube_url(request.url)
         self._start_watchdog(
             state=state,
@@ -1284,25 +1479,7 @@ class YtDlpAdapter:
         )
 
         try:
-            use_cookie_free_playlist = False
-            if request.is_playlist and not request.selected_tracks:
-                if (
-                    "music.youtube.com" in request.url.lower()
-                    and not request.track_metadata
-                    and self._get_cached_preview(target_url) is None
-                ):
-                    use_cookie_free_playlist = True
-                elif (
-                    request.track_metadata
-                    and "music.youtube.com" not in request.url.lower()
-                    and any(
-                        isinstance(m, dict) and m.get("artist")
-                        for m in request.track_metadata
-                    )
-                ):
-                    use_cookie_free_playlist = True
-
-            if use_cookie_free_playlist:
+            if self._should_use_cookie_free_playlist(request, target_url):
                 return self._download_playlist_cookie_free(
                     target_url=target_url,
                     request=request,
@@ -1314,45 +1491,16 @@ class YtDlpAdapter:
                 )
 
             if "music.youtube.com" in target_url.lower():
-                meta0 = request.track_metadata[0] if request.track_metadata and isinstance(request.track_metadata[0], dict) else {}
-                title = str(meta0.get("title") or "").strip()
-                artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
-                vid = str(meta0.get("id") or "track")
-                if not title:
-                    flat_opts = {
-                        "quiet": True,
-                        "no_warnings": True,
-                        "skip_download": True,
-                        "extractor_args": {"youtube": {"player_client": ["android_vr", "ios"]}},
-                        "logger": capture_logger,
-                    }
-                    with self._ydl_factory(flat_opts) as ydl:
-                        single_info = ydl.extract_info(target_url, download=False)
-                    if isinstance(single_info, dict):
-                        title = clean_track_title(str(single_info.get("title") or "")) or str(single_info.get("title") or "")
-                        artist = str(single_info.get("artist") or single_info.get("uploader") or "").strip()
-                        vid = str(single_info.get("id") or vid)
-                if title:
-                    found_entry, err_reason = self._download_track_via_search(
-                        title=title,
-                        artist=artist,
-                        track_id=vid,
-                        orig_index=1,
-                        playlist_folder=None,
-                        playlist_id=None,
-                        staging_dir=staging_dir,
-                        base_opts=opts,
-                        capture_logger=capture_logger,
-                        is_cancelled=is_cancelled,
-                    )
-                    if found_entry is not None:
-                        return DownloadManifest(
-                            downloaded=(title,),
-                            skipped_archive=(),
-                            failed=(),
-                            tracks=(TrackResult(track_id=str(found_entry.get("id") or vid), title=title, status="downloaded"),),
-                        )
-                    raise FatalDownloadError(err_reason or "Video unavailable")
+                ytm_manifest = self._download_single_ytmusic_track(
+                    target_url=target_url,
+                    request=request,
+                    staging_dir=staging_dir,
+                    opts=opts,
+                    capture_logger=capture_logger,
+                    is_cancelled=is_cancelled,
+                )
+                if ytm_manifest is not None:
+                    return ytm_manifest
 
             info = self._extract_info_with_retries(
                 target_url=target_url,
@@ -1536,7 +1684,8 @@ class YtDlpAdapter:
         artist = str(
             meta.get("artist") or meta.get("uploader") or meta.get("channel") or ""
         ).strip()
-        query = f"{artist} - {real_title} audio" if artist else f"{real_title} audio"
+        search_title = _clean_search_title(real_title) or real_title.strip()
+        query = f"{artist} - {search_title} audio" if artist else f"{search_title} audio"
         search_url = f"ytsearch1:{query}"
 
         search_opts = {
