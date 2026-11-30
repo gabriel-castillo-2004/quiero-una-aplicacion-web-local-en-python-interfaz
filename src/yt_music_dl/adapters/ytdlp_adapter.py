@@ -349,8 +349,8 @@ def build_ytdlp_options(
         "quiet": True,
         "no_warnings": True,
         "sleep_interval_requests": 1.5,
-        "sleep_interval": 2,
-        "max_sleep_interval": 5,
+        "sleep_interval": 3,
+        "max_sleep_interval": 6,
         "retries": 3,
         "fragment_retries": 3,
         "progress_hooks": [progress_hook],
@@ -358,16 +358,11 @@ def build_ytdlp_options(
         "extractor_args": (
             extractor_args
             if extractor_args is not None
-            else {"youtube": {"player_client": ["tv", "web_safari"]}}
+            else {"youtube": {"player_client": ["android_vr", "ios"]}}
         ),
     }
     if logger is not None:
         opts["logger"] = logger
-    resolved_cookiefile = resolve_cookies_file(getattr(request, "cookies_file", None))
-    if resolved_cookiefile is not None:
-        opts["cookiefile"] = resolved_cookiefile
-    if getattr(request, "use_brave_cookies", False):
-        opts["cookiesfrombrowser"] = ("brave",)
     if request.is_playlist and request.selected_tracks:
         opts["playlist_items"] = ",".join(str(idx) for idx in request.selected_tracks)
     if getattr(request, "normalize", False) and request.audio_format in {"mp3", "m4a"}:
@@ -412,6 +407,77 @@ class YtDlpAdapter:
                 self._cover_cache.popitem(last=False)
             return thumb_url
 
+    def _emit_cookie_lock_warning(
+        self,
+        exc: Exception,
+        on_progress: Callable[[ProgressSnapshot], None] | None,
+    ) -> None:
+        warn_msg = (
+            "Aviso: Windows bloqueó la lectura de cookies de Brave "
+            f"({exc}). Continuando sin cookies de navegador; usa cookies.txt si persiste el bloqueo."
+        )
+        logger.warning(warn_msg)
+        if on_progress is not None:
+            on_progress(
+                ProgressSnapshot(
+                    job_id="",
+                    status="downloading",
+                    message=warn_msg,
+                )
+            )
+
+    def _handle_extract_exception(
+        self,
+        *,
+        exc: Exception,
+        state: dict[str, Any],
+        opts: dict[str, Any],
+        request: DownloadRequest,
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+        failed: list[dict[str, str]],
+        on_progress: Callable[[ProgressSnapshot], None] | None,
+    ) -> bool:
+        """Handle an extract_info exception; return True to retry or False to stop."""
+        msg = str(exc)
+        current_opts = state["current_opts"]
+        if (
+            current_opts.get("cookiesfrombrowser") is not None
+            and _is_cookie_lock_error(exc)
+            and not state["used_cookie_fallback"]
+        ):
+            state["used_cookie_fallback"] = True
+            self._emit_cookie_lock_warning(exc, on_progress)
+            opts.pop("cookiesfrombrowser", None)
+            state["current_opts"] = {
+                k: v for k, v in current_opts.items() if k != "cookiesfrombrowser"
+            }
+            capture_logger.reset()
+            return True
+
+        if _is_bot_or_403_error(msg) and not state["used_fallback_client"]:
+            state["used_fallback_client"] = True
+            capture_logger.reset()
+            state["current_opts"] = {
+                **opts,
+                "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
+            }
+            return True
+
+        if _is_transient_error(msg) and state["attempt"] < self._max_retries:
+            delay = self._backoff_base * (2 ** state["attempt"])
+            state["attempt"] += 1
+            time.sleep(delay)
+            if is_cancelled():
+                raise CancelledDownloadError("Download cancelled by user.")
+            return True
+
+        lower = msg.lower()
+        if any(marker in lower for marker in _FATAL_ERROR_MARKERS) or not request.is_playlist:
+            raise FatalDownloadError(msg) from exc
+        failed.append({"id": "playlist", "reason": _clean_ytdlp_error_line(msg) or msg})
+        return False
+
     def _extract_info_with_retries(
         self,
         *,
@@ -426,10 +492,12 @@ class YtDlpAdapter:
         on_progress: Callable[[ProgressSnapshot], None] | None = None,
     ) -> Any:
         """Run yt-dlp extract_info with cookie fallback, client fallback, and retries."""
-        current_opts = dict(opts)
-        used_fallback_client = False
-        used_cookie_fallback = False
-        attempt = 0
+        retry_state: dict[str, Any] = {
+            "current_opts": dict(opts),
+            "used_fallback_client": False,
+            "used_cookie_fallback": False,
+            "attempt": 0,
+        }
 
         while True:
             if is_cancelled():
@@ -438,7 +506,7 @@ class YtDlpAdapter:
                 stalled_flag.clear()
                 touch_heartbeat()
             try:
-                with self._ydl_factory(current_opts) as ydl:
+                with self._ydl_factory(retry_state["current_opts"]) as ydl:
                     info = ydl.extract_info(target_url, download=True)
                 if stalled_flag.is_set():
                     raise StalledDownloadError("Stalled heartbeat (>20s sin avance)")
@@ -448,11 +516,11 @@ class YtDlpAdapter:
                     entries_check is not None
                     and any(e is None for e in entries_check)
                     and capture_logger.has_bot_or_403_error()
-                    and not used_fallback_client
+                    and not retry_state["used_fallback_client"]
                 ):
-                    used_fallback_client = True
+                    retry_state["used_fallback_client"] = True
                     capture_logger.reset()
-                    current_opts = {
+                    retry_state["current_opts"] = {
                         **opts,
                         "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
                     }
@@ -461,58 +529,25 @@ class YtDlpAdapter:
             except CancelledDownloadError:
                 raise
             except StalledDownloadError as exc:
-                if attempt < self._max_retries:
-                    attempt += 1
+                if retry_state["attempt"] < self._max_retries:
+                    retry_state["attempt"] += 1
                     stalled_flag.clear()
                     touch_heartbeat()
                     continue
                 raise FatalDownloadError(str(exc)) from exc
             except Exception as exc:
-                msg = str(exc)
-                if (
-                    current_opts.get("cookiesfrombrowser") is not None
-                    and _is_cookie_lock_error(exc)
-                    and not used_cookie_fallback
-                ):
-                    used_cookie_fallback = True
-                    warn_msg = (
-                        "Aviso: Windows bloqueó la lectura de cookies de Brave "
-                        f"({exc}). Continuando sin cookies de navegador; usa cookies.txt si persiste el bloqueo."
-                    )
-                    logger.warning(warn_msg)
-                    if on_progress is not None:
-                        on_progress(
-                            ProgressSnapshot(
-                                job_id="",
-                                status="downloading",
-                                message=warn_msg,
-                            )
-                        )
-                    opts.pop("cookiesfrombrowser", None)
-                    current_opts = {
-                        k: v for k, v in current_opts.items() if k != "cookiesfrombrowser"
-                    }
-                    capture_logger.reset()
+                should_retry = self._handle_extract_exception(
+                    exc=exc,
+                    state=retry_state,
+                    opts=opts,
+                    request=request,
+                    capture_logger=capture_logger,
+                    is_cancelled=is_cancelled,
+                    failed=failed,
+                    on_progress=on_progress,
+                )
+                if should_retry:
                     continue
-                if _is_bot_or_403_error(msg) and not used_fallback_client:
-                    used_fallback_client = True
-                    capture_logger.reset()
-                    current_opts = {
-                        **opts,
-                        "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
-                    }
-                    continue
-                if _is_transient_error(msg) and attempt < self._max_retries:
-                    delay = self._backoff_base * (2 ** attempt)
-                    attempt += 1
-                    time.sleep(delay)
-                    if is_cancelled():
-                        raise CancelledDownloadError("Download cancelled by user.")
-                    continue
-                lower = msg.lower()
-                if any(marker in lower for marker in _FATAL_ERROR_MARKERS) or not request.is_playlist:
-                    raise FatalDownloadError(msg) from exc
-                failed.append({"id": "playlist", "reason": _clean_ytdlp_error_line(msg) or msg})
                 return None
 
     def _process_playlist_entry(
@@ -690,21 +725,13 @@ class YtDlpAdapter:
             tracks=tuple(tracks),
         )
 
-    def download(
-        self,
-        request: DownloadRequest,
-        staging_dir: Path,
-        archive_path: Path,
-        on_progress: Callable[[ProgressSnapshot], None],
-        is_cancelled: Callable[[], bool],
-    ) -> DownloadManifest:
-        failed: list[dict[str, str]] = []
-        seen_archive_before = self._read_archive_ids(archive_path)
-
-        state: dict[str, Any] = {
-            "phase_start_mono": time.monotonic(),
+    @staticmethod
+    def _init_download_state() -> dict[str, Any]:
+        now_mono = time.monotonic()
+        return {
+            "phase_start_mono": now_mono,
             "current_phase": "extracting",
-            "last_heartbeat_mono": time.monotonic(),
+            "last_heartbeat_mono": now_mono,
             "last_heartbeat_epoch": time.time(),
             "last_bytes": -1,
             "last_out_time_ms": -1,
@@ -712,13 +739,75 @@ class YtDlpAdapter:
             "t_download_ms": 0.0,
             "t_ffmpeg_ms": 0.0,
         }
-        stalled_flag = threading.Event()
-        stop_watchdog = threading.Event()
 
-        def _touch_heartbeat() -> None:
-            state["last_heartbeat_mono"] = time.monotonic()
-            state["last_heartbeat_epoch"] = time.time()
+    @staticmethod
+    def _touch_heartbeat(state: dict[str, Any]) -> None:
+        state["last_heartbeat_mono"] = time.monotonic()
+        state["last_heartbeat_epoch"] = time.time()
 
+    def _emit_downloading_progress(
+        self,
+        *,
+        data: dict[str, Any],
+        state: dict[str, Any],
+        title: str,
+        thumb: str | None,
+        pl_prefix: str,
+        on_progress: Callable[[ProgressSnapshot], None],
+    ) -> None:
+        now_mono = time.monotonic()
+        if state["current_phase"] == "extracting":
+            state["t_extract_ms"] += (now_mono - state["phase_start_mono"]) * 1000.0
+            state["current_phase"] = "downloading"
+            state["phase_start_mono"] = now_mono
+            self._touch_heartbeat(state)
+
+        total = data.get("total_bytes") or data.get("total_bytes_estimate") or 0
+        downloaded_bytes = int(data.get("downloaded_bytes") or 0)
+        out_time_ms = int(data.get("out_time_ms") or 0)
+        speed_raw = data.get("speed")
+        speed_bps = float(speed_raw) if isinstance(speed_raw, (int, float)) else None
+
+        if downloaded_bytes > state["last_bytes"] or out_time_ms > state["last_out_time_ms"]:
+            state["last_bytes"] = max(state["last_bytes"], downloaded_bytes)
+            state["last_out_time_ms"] = max(state["last_out_time_ms"], out_time_ms)
+            self._touch_heartbeat(state)
+
+        phase_elapsed = now_mono - state["phase_start_mono"]
+        idle_s = now_mono - state["last_heartbeat_mono"]
+        lat_state, lat_label = compute_latency_state(
+            phase_elapsed_s=phase_elapsed,
+            heartbeat_idle_s=idle_s,
+            speed_bps=speed_bps,
+        )
+        pct = (downloaded_bytes / total * 100.0) if total > 0 else 0.0
+        on_progress(
+            ProgressSnapshot(
+                job_id="",
+                status="downloading",
+                progress=round(min(max(pct, 0.0), 99.0), 1),
+                current_track=str(title),
+                thumbnail_url=thumb,
+                message=f"{pl_prefix}Descargando {title}",
+                latency_state=lat_state,
+                latency_label=lat_label,
+                speed_bps=speed_bps,
+                last_heartbeat_at=state["last_heartbeat_epoch"],
+                phase="downloading",
+                t_extract_ms=round(state["t_extract_ms"], 1),
+                t_download_ms=round(state["t_download_ms"] + phase_elapsed * 1000.0, 1),
+                t_ffmpeg_ms=round(state["t_ffmpeg_ms"], 1),
+            )
+        )
+
+    def _make_progress_hook(
+        self,
+        *,
+        state: dict[str, Any],
+        stalled_flag: threading.Event,
+        on_progress: Callable[[ProgressSnapshot], None],
+        is_cancelled: Callable[[], bool],
+    ) -> Callable[[dict[str, Any]], None]:
         def progress_hook(data: dict[str, Any]) -> None:
             if is_cancelled():
                 raise CancelledDownloadError("Download cancelled by user.")
@@ -736,55 +825,20 @@ class YtDlpAdapter:
             pl_prefix = f"Canción {pl_index} de {pl_count} • " if pl_index and pl_count else ""
 
             if status == "downloading":
-                if state["current_phase"] == "extracting":
-                    state["t_extract_ms"] += (now_mono - state["phase_start_mono"]) * 1000.0
-                    state["current_phase"] = "downloading"
-                    state["phase_start_mono"] = now_mono
-                    _touch_heartbeat()
-
-                total = data.get("total_bytes") or data.get("total_bytes_estimate") or 0
-                downloaded_bytes = int(data.get("downloaded_bytes") or 0)
-                out_time_ms = int(data.get("out_time_ms") or 0)
-                speed_raw = data.get("speed")
-                speed_bps = float(speed_raw) if isinstance(speed_raw, (int, float)) else None
-
-                if downloaded_bytes > state["last_bytes"] or out_time_ms > state["last_out_time_ms"]:
-                    state["last_bytes"] = max(state["last_bytes"], downloaded_bytes)
-                    state["last_out_time_ms"] = max(state["last_out_time_ms"], out_time_ms)
-                    _touch_heartbeat()
-
-                phase_elapsed = now_mono - state["phase_start_mono"]
-                idle_s = now_mono - state["last_heartbeat_mono"]
-                lat_state, lat_label = compute_latency_state(
-                    phase_elapsed_s=phase_elapsed,
-                    heartbeat_idle_s=idle_s,
-                    speed_bps=speed_bps,
-                )
-                pct = (downloaded_bytes / total * 100.0) if total > 0 else 0.0
-                on_progress(
-                    ProgressSnapshot(
-                        job_id="",
-                        status="downloading",
-                        progress=round(min(max(pct, 0.0), 99.0), 1),
-                        current_track=str(title),
-                        thumbnail_url=thumb,
-                        message=f"{pl_prefix}Descargando {title}",
-                        latency_state=lat_state,
-                        latency_label=lat_label,
-                        speed_bps=speed_bps,
-                        last_heartbeat_at=state["last_heartbeat_epoch"],
-                        phase="downloading",
-                        t_extract_ms=round(state["t_extract_ms"], 1),
-                        t_download_ms=round(state["t_download_ms"] + phase_elapsed * 1000.0, 1),
-                        t_ffmpeg_ms=round(state["t_ffmpeg_ms"], 1),
-                    )
+                self._emit_downloading_progress(
+                    data=data,
+                    state=state,
+                    title=title,
+                    thumb=thumb,
+                    pl_prefix=pl_prefix,
+                    on_progress=on_progress,
                 )
             elif status == "finished":
                 if state["current_phase"] == "downloading":
                     state["t_download_ms"] += (now_mono - state["phase_start_mono"]) * 1000.0
                 state["current_phase"] = "postprocessing"
                 state["phase_start_mono"] = now_mono
-                _touch_heartbeat()
+                self._touch_heartbeat(state)
                 on_progress(
                     ProgressSnapshot(
                         job_id="",
@@ -805,6 +859,15 @@ class YtDlpAdapter:
             elif status == "error":
                 raise FatalDownloadError(str(data.get("error") or "Download error"))
 
+        return progress_hook
+
+    def _make_postprocessor_hook(
+        self,
+        *,
+        state: dict[str, Any],
+        stalled_flag: threading.Event,
+        is_cancelled: Callable[[], bool],
+    ) -> Callable[[dict[str, Any]], None]:
         def postprocessor_hook(data: dict[str, Any]) -> None:
             if is_cancelled():
                 raise CancelledDownloadError("Download cancelled by user.")
@@ -817,30 +880,31 @@ class YtDlpAdapter:
             if pp_status == "started":
                 state["current_phase"] = "postprocessing"
                 state["phase_start_mono"] = now_mono
-                _touch_heartbeat()
+                self._touch_heartbeat(state)
             elif pp_status == "processing":
                 if out_time_ms > state["last_out_time_ms"] or out_time_ms == 0:
                     state["last_out_time_ms"] = max(state["last_out_time_ms"], out_time_ms)
-                    _touch_heartbeat()
+                    self._touch_heartbeat(state)
             elif pp_status == "finished":
                 state["t_ffmpeg_ms"] += (now_mono - state["phase_start_mono"]) * 1000.0
-                _touch_heartbeat()
+                self._touch_heartbeat(state)
 
-        capture_logger = _YtdlpCaptureLogger()
-        opts = build_ytdlp_options(
-            request=request,
-            staging_dir=staging_dir,
-            archive_path=archive_path,
-            progress_hook=progress_hook,
-            logger=capture_logger,
-        )
-        opts["postprocessor_hooks"] = [postprocessor_hook]
-        target_url = normalize_youtube_url(request.url)
+        return postprocessor_hook
+
+    def _start_watchdog(
+        self,
+        *,
+        state: dict[str, Any],
+        stalled_flag: threading.Event,
+        stop_watchdog: threading.Event,
+        on_progress: Callable[[ProgressSnapshot], None],
+        is_cancelled: Callable[[], bool],
+    ) -> None:
+        if self._watchdog_timeout_s <= 0:
+            return
+        poll_s = min(1.0, max(0.05, self._watchdog_timeout_s / 4.0))
 
         def _watchdog_loop() -> None:
-            if self._watchdog_timeout_s <= 0:
-                return
-            poll_s = min(1.0, max(0.05, self._watchdog_timeout_s / 4.0))
             while not stop_watchdog.wait(timeout=poll_s) and not is_cancelled():
                 if time.monotonic() - state["last_heartbeat_mono"] > self._watchdog_timeout_s:
                     stalled_flag.set()
@@ -858,21 +922,405 @@ class YtDlpAdapter:
                     )
                     break
 
-        if self._watchdog_timeout_s > 0:
-            threading.Thread(
-                target=_watchdog_loop,
-                name="yt-music-dl-heartbeat-watchdog",
-                daemon=True,
-            ).start()
+        threading.Thread(
+            target=_watchdog_loop,
+            name="yt-music-dl-heartbeat-watchdog",
+            daemon=True,
+        ).start()
+
+    @staticmethod
+    def _extract_first_search_entry(
+        search_info: Any,
+        playlist_id: Any = None,
+    ) -> dict[str, Any] | None:
+        if not isinstance(search_info, dict):
+            return None
+        search_entries = search_info.get("entries")
+        if isinstance(search_entries, list):
+            for item in search_entries:
+                if isinstance(item, dict):
+                    return item
+            return None
+        if search_info.get("id"):
+            return search_info
+        return None
+
+    def _download_track_via_search(
+        self,
+        *,
+        title: str,
+        artist: str,
+        track_id: str,
+        orig_index: int,
+        playlist_folder: str | None,
+        playlist_id: Any,
+        staging_dir: Path,
+        base_opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Download a single track via ytsearch1: with automatic scsearch1: fallback."""
+        clean_artist = artist.strip()
+        yt_query = f"{clean_artist} - {title} audio" if clean_artist else f"{title} audio"
+        yt_url = f"ytsearch1:{yt_query}"
+
+        track_opts: dict[str, Any] = {
+            k: v
+            for k, v in base_opts.items()
+            if k not in {"playlist_items", "ignoreerrors", "cookiefile", "cookiesfrombrowser"}
+        }
+        track_opts["noplaylist"] = True
+        track_opts["ignoreerrors"] = False
+        track_opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "ios"]}}
+        track_opts["sleep_interval"] = 3
+        track_opts["max_sleep_interval"] = 6
+        track_opts["sleep_interval_requests"] = 1.5
+        if playlist_folder:
+            track_opts["outtmpl"] = str(
+                staging_dir / playlist_folder / f"{orig_index:02d} - %(title)s.%(ext)s"
+            )
+        else:
+            track_opts["outtmpl"] = str(staging_dir / "Sencillos" / "%(title)s.%(ext)s")
+
+        yt_reason: str | None = None
+        attempt = 0
+        while True:
+            if is_cancelled():
+                raise CancelledDownloadError("Download cancelled by user.")
+            capture_logger.reset()
+            try:
+                with self._ydl_factory(dict(track_opts)) as ydl:
+                    yt_info = ydl.extract_info(yt_url, download=True)
+                entry = self._extract_first_search_entry(yt_info, playlist_id)
+                if entry is not None and not capture_logger.has_bot_or_403_error():
+                    return entry, None
+                yt_reason = (
+                    capture_logger.get_error(track_id)
+                    or capture_logger.pop_next_error()
+                    or capture_logger.last_error
+                    or "Video unavailable"
+                )
+                break
+            except (CancelledDownloadError, StalledDownloadError):
+                raise
+            except Exception as exc:
+                msg = str(exc)
+                if (
+                    _is_transient_error(msg)
+                    and not _is_bot_or_403_error(msg)
+                    and attempt < self._max_retries
+                ):
+                    delay = self._backoff_base * (2 ** attempt)
+                    attempt += 1
+                    time.sleep(delay)
+                    if is_cancelled():
+                        raise CancelledDownloadError("Download cancelled by user.")
+                    continue
+                yt_reason = _clean_ytdlp_error_line(msg) or msg
+                break
+
+        lower_reason = (yt_reason or "").lower()
+        local_fatal = ("ffmpeg", "ffprobe", "permission denied", "no space left", "read-only file system")
+        if any(marker in lower_reason for marker in local_fatal):
+            return None, yt_reason
+
+        if is_cancelled():
+            raise CancelledDownloadError("Download cancelled by user.")
+
+        sc_query = f"{clean_artist} - {title}" if clean_artist else title
+        sc_url = f"scsearch1:{sc_query}"
+        sc_opts = dict(track_opts)
+        capture_logger.reset()
+        try:
+            with self._ydl_factory(sc_opts) as ydl:
+                sc_info = ydl.extract_info(sc_url, download=True)
+            sc_entry = self._extract_first_search_entry(sc_info, playlist_id)
+            if sc_entry is not None:
+                return sc_entry, None
+        except (CancelledDownloadError, StalledDownloadError):
+            raise
+        except Exception as exc:
+            logger.debug("SoundCloud fallback failed for %s: %s", sc_url, exc)
+
+        return None, yt_reason or "Video unavailable"
+
+    def _download_playlist_cookie_free(
+        self,
+        *,
+        target_url: str,
+        request: DownloadRequest,
+        staging_dir: Path,
+        base_opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        seen_archive_before: set[str],
+        is_cancelled: Callable[[], bool],
+    ) -> DownloadManifest:
+        """Extract playlist metadata via --flat-playlist and download each track via ytsearch1:/scsearch1:."""
+        flat_opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": True,
+            "skip_download": True,
+            "ignoreerrors": True,
+            "sleep_interval_requests": 1.5,
+            "sleep_interval": 3,
+            "max_sleep_interval": 6,
+            "extractor_args": {"youtube": {"player_client": ["android_vr", "ios"]}},
+            "logger": capture_logger,
+        }
+        flat_info: Any = None
+        flat_error: str | None = None
+        try:
+            with self._ydl_factory(flat_opts) as ydl:
+                flat_info = ydl.extract_info(target_url, download=False)
+        except (CancelledDownloadError, StalledDownloadError):
+            raise
+        except Exception as exc:
+            flat_error = _clean_ytdlp_error_line(str(exc)) or str(exc)
+            if any(m in flat_error.lower() for m in _FATAL_ERROR_MARKERS) and not request.track_metadata:
+                raise FatalDownloadError(flat_error) from exc
+
+        metadata_by_index: dict[int, dict[str, Any]] = {}
+        metadata_by_pos: dict[int, dict[str, Any]] = {}
+        for pos, meta in enumerate(request.track_metadata, start=1):
+            if isinstance(meta, dict):
+                metadata_by_pos[pos] = meta
+                raw_idx = meta.get("index")
+                if isinstance(raw_idx, int):
+                    metadata_by_index[raw_idx] = meta
+
+        raw_entries = flat_info.get("entries") if isinstance(flat_info, dict) else None
+        if raw_entries is None and request.track_metadata:
+            raw_entries = list(request.track_metadata)
+        if raw_entries is None:
+            if flat_error:
+                return DownloadManifest(
+                    downloaded=(),
+                    skipped_archive=(),
+                    failed=({"id": "playlist", "reason": flat_error},),
+                    tracks=(),
+                )
+            raise FatalDownloadError("Failed to extract playlist metadata.")
+
+        playlist_id = flat_info.get("id") if isinstance(flat_info, dict) else None
+        raw_pl_title = (flat_info.get("title") if isinstance(flat_info, dict) else None) or "Playlist"
+        playlist_folder = clean_track_title(str(raw_pl_title)) or str(raw_pl_title)
+
+        downloaded: list[str] = []
+        skipped_archive: list[str] = []
+        failed: list[dict[str, str]] = []
+        tracks: list[TrackResult] = []
+
+        for idx, entry in enumerate(raw_entries, start=1):
+            if is_cancelled():
+                raise CancelledDownloadError("Download cancelled by user.")
+            orig_index = (
+                request.selected_tracks[idx - 1]
+                if request.selected_tracks and idx - 1 < len(request.selected_tracks)
+                else idx
+            )
+            if request.selected_tracks and isinstance(entry, dict) and entry.get("index") is None:
+                if orig_index not in request.selected_tracks and idx not in request.selected_tracks:
+                    pass
+            meta = metadata_by_index.get(orig_index) or metadata_by_pos.get(idx) or {}
+            entry_dict = entry if isinstance(entry, dict) else {}
+
+            vid = str(entry_dict.get("id") or meta.get("id") or f"track-{orig_index}")
+            raw_title = str(entry_dict.get("title") or meta.get("title") or f"Pista {orig_index}")
+            title = clean_track_title(raw_title) or raw_title
+            artist = str(
+                entry_dict.get("artist")
+                or entry_dict.get("uploader")
+                or entry_dict.get("channel")
+                or meta.get("artist")
+                or meta.get("uploader")
+                or meta.get("channel")
+                or ""
+            ).strip()
+            track_url = (
+                entry_dict.get("webpage_url")
+                or entry_dict.get("url")
+                or meta.get("url")
+            )
+
+            if vid in seen_archive_before:
+                skipped_archive.append(vid)
+                tracks.append(
+                    TrackResult(
+                        track_id=vid,
+                        title=title,
+                        status="skipped",
+                        url=str(track_url) if track_url else None,
+                    )
+                )
+                continue
+
+            if not title or title.startswith("Pista "):
+                reason = (
+                    capture_logger.get_error(vid)
+                    or capture_logger.pop_next_error()
+                    or capture_logger.last_error
+                    or "Video unavailable or private"
+                )
+                failed.append({"id": vid, "title": title, "reason": reason})
+                tracks.append(
+                    TrackResult(
+                        track_id=vid,
+                        title=title,
+                        status="failed",
+                        reason=reason,
+                        url=str(track_url) if track_url else None,
+                    )
+                )
+                continue
+
+            found_entry, err_reason = self._download_track_via_search(
+                title=title,
+                artist=artist,
+                track_id=vid,
+                orig_index=orig_index,
+                playlist_folder=playlist_folder,
+                playlist_id=playlist_id,
+                staging_dir=staging_dir,
+                base_opts=base_opts,
+                capture_logger=capture_logger,
+                is_cancelled=is_cancelled,
+            )
+            if found_entry is not None:
+                final_vid = str(found_entry.get("id") or vid)
+                final_url = found_entry.get("webpage_url") or found_entry.get("url") or track_url
+                downloaded.append(title)
+                tracks.append(
+                    TrackResult(
+                        track_id=final_vid,
+                        title=title,
+                        status="downloaded",
+                        url=str(final_url) if final_url else None,
+                    )
+                )
+            else:
+                reason = err_reason or "Video unavailable"
+                failed.append({"id": vid, "title": title, "reason": reason})
+                tracks.append(
+                    TrackResult(
+                        track_id=vid,
+                        title=title,
+                        status="failed",
+                        reason=reason,
+                        url=str(track_url) if track_url else None,
+                    )
+                )
+
+        return DownloadManifest(
+            downloaded=tuple(downloaded),
+            skipped_archive=tuple(skipped_archive),
+            failed=tuple(failed),
+            tracks=tuple(tracks),
+        )
+
+    def download(
+        self,
+        request: DownloadRequest,
+        staging_dir: Path,
+        archive_path: Path,
+        on_progress: Callable[[ProgressSnapshot], None],
+        is_cancelled: Callable[[], bool],
+    ) -> DownloadManifest:
+        failed: list[dict[str, str]] = []
+        seen_archive_before = self._read_archive_ids(archive_path)
+        state = self._init_download_state()
+        stalled_flag = threading.Event()
+        stop_watchdog = threading.Event()
+
+        capture_logger = _YtdlpCaptureLogger()
+        opts = build_ytdlp_options(
+            request=request,
+            staging_dir=staging_dir,
+            archive_path=archive_path,
+            progress_hook=self._make_progress_hook(
+                state=state,
+                stalled_flag=stalled_flag,
+                on_progress=on_progress,
+                is_cancelled=is_cancelled,
+            ),
+            logger=capture_logger,
+        )
+        opts["postprocessor_hooks"] = [
+            self._make_postprocessor_hook(
+                state=state,
+                stalled_flag=stalled_flag,
+                is_cancelled=is_cancelled,
+            )
+        ]
+        target_url = normalize_youtube_url(request.url)
+        self._start_watchdog(
+            state=state,
+            stalled_flag=stalled_flag,
+            stop_watchdog=stop_watchdog,
+            on_progress=on_progress,
+            is_cancelled=is_cancelled,
+        )
 
         try:
+            if request.is_playlist:
+                return self._download_playlist_cookie_free(
+                    target_url=target_url,
+                    request=request,
+                    staging_dir=staging_dir,
+                    base_opts=opts,
+                    capture_logger=capture_logger,
+                    seen_archive_before=seen_archive_before,
+                    is_cancelled=is_cancelled,
+                )
+
+            if "music.youtube.com" in target_url.lower():
+                meta0 = request.track_metadata[0] if request.track_metadata and isinstance(request.track_metadata[0], dict) else {}
+                title = str(meta0.get("title") or "").strip()
+                artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
+                vid = str(meta0.get("id") or "track")
+                if not title:
+                    flat_opts = {
+                        "quiet": True,
+                        "no_warnings": True,
+                        "skip_download": True,
+                        "extractor_args": {"youtube": {"player_client": ["android_vr", "ios"]}},
+                        "logger": capture_logger,
+                    }
+                    with self._ydl_factory(flat_opts) as ydl:
+                        single_info = ydl.extract_info(target_url, download=False)
+                    if isinstance(single_info, dict):
+                        title = clean_track_title(str(single_info.get("title") or "")) or str(single_info.get("title") or "")
+                        artist = str(single_info.get("artist") or single_info.get("uploader") or "").strip()
+                        vid = str(single_info.get("id") or vid)
+                if title:
+                    found_entry, err_reason = self._download_track_via_search(
+                        title=title,
+                        artist=artist,
+                        track_id=vid,
+                        orig_index=1,
+                        playlist_folder=None,
+                        playlist_id=None,
+                        staging_dir=staging_dir,
+                        base_opts=opts,
+                        capture_logger=capture_logger,
+                        is_cancelled=is_cancelled,
+                    )
+                    if found_entry is not None:
+                        return DownloadManifest(
+                            downloaded=(title,),
+                            skipped_archive=(),
+                            failed=(),
+                            tracks=(TrackResult(track_id=str(found_entry.get("id") or vid), title=title, status="downloaded"),),
+                        )
+                    raise FatalDownloadError(err_reason or "Video unavailable")
+
             info = self._extract_info_with_retries(
                 target_url=target_url,
                 request=request,
                 opts=opts,
                 capture_logger=capture_logger,
                 stalled_flag=stalled_flag,
-                touch_heartbeat=_touch_heartbeat,
+                touch_heartbeat=lambda: self._touch_heartbeat(state),
                 is_cancelled=is_cancelled,
                 failed=failed,
                 on_progress=on_progress,
@@ -896,6 +1344,74 @@ class YtDlpAdapter:
             failed=failed,
         )
 
+    def _get_cached_preview(self, target_url: str) -> dict[str, Any] | None:
+        now = time.monotonic()
+        with self._preview_cache_lock:
+            cached = self._preview_cache.get(target_url)
+            if cached is None:
+                return None
+            cached_at, cached_payload = cached
+            if (now - cached_at) < self._preview_cache_ttl:
+                self._preview_cache.move_to_end(target_url)
+                return copy.deepcopy(cached_payload)
+            del self._preview_cache[target_url]
+        return None
+
+    def _store_cached_preview(self, target_url: str, result: dict[str, Any]) -> None:
+        now = time.monotonic()
+        with self._preview_cache_lock:
+            if target_url in self._preview_cache:
+                del self._preview_cache[target_url]
+            self._preview_cache[target_url] = (now, copy.deepcopy(result))
+            while len(self._preview_cache) > self._preview_cache_max_entries:
+                self._preview_cache.popitem(last=False)
+
+    @staticmethod
+    def _extract_preview_thumbnail(info: dict[str, Any], entries: list[Any]) -> str | None:
+        thumbnail = info.get("thumbnail")
+        if not thumbnail and isinstance(info.get("thumbnails"), list) and info["thumbnails"]:
+            thumbnail = info["thumbnails"][-1].get("url")
+        if not thumbnail and entries:
+            first = entries[0]
+            if isinstance(first, dict):
+                thumbnail = first.get("thumbnail")
+                if not thumbnail and isinstance(first.get("thumbnails"), list) and first["thumbnails"]:
+                    thumbnail = first["thumbnails"][-1].get("url")
+        return str(thumbnail) if thumbnail else None
+
+    @staticmethod
+    def _build_preview_tracks(entries: list[Any]) -> list[dict[str, Any]]:
+        tracks: list[dict[str, Any]] = []
+        for idx, entry in enumerate(entries, start=1):
+            if not isinstance(entry, dict):
+                continue
+            entry_thumb = entry.get("thumbnail")
+            if (
+                not entry_thumb
+                and isinstance(entry.get("thumbnails"), list)
+                and entry["thumbnails"]
+            ):
+                entry_thumb = entry["thumbnails"][-1].get("url")
+            entry_id = entry.get("id") or f"track-{idx}"
+            entry_url = (
+                entry.get("webpage_url")
+                or entry.get("url")
+                or (f"https://www.youtube.com/watch?v={entry['id']}" if entry.get("id") else None)
+            )
+            tracks.append(
+                {
+                    "index": idx,
+                    "id": entry_id,
+                    "title": clean_track_title(str(entry.get("title") or f"Pista {idx}")) or f"Pista {idx}",
+                    "artist": str(entry.get("artist") or entry.get("uploader") or entry.get("channel") or ""),
+                    "url": entry_url,
+                    "duration": entry.get("duration"),
+                    "thumbnail": entry_thumb,
+                    "thumbnail_url": entry_thumb,
+                }
+            )
+        return tracks
+
     def preview(self, url: str, *, refresh: bool = False) -> dict[str, Any]:
         """Extract metadata for a YouTube video or playlist without downloading.
 
@@ -904,17 +1420,10 @@ class YtDlpAdapter:
         """
         target_url = normalize_youtube_url(url)
         cache_enabled = self._preview_cache_ttl > 0 and self._preview_cache_max_entries > 0
-
         if cache_enabled and not refresh:
-            now = time.monotonic()
-            with self._preview_cache_lock:
-                cached = self._preview_cache.get(target_url)
-                if cached is not None:
-                    cached_at, cached_payload = cached
-                    if (now - cached_at) < self._preview_cache_ttl:
-                        self._preview_cache.move_to_end(target_url)
-                        return copy.deepcopy(cached_payload)
-                    del self._preview_cache[target_url]
+            cached = self._get_cached_preview(target_url)
+            if cached is not None:
+                return cached
 
         opts: dict[str, Any] = {
             "quiet": True,
@@ -951,46 +1460,8 @@ class YtDlpAdapter:
                 or "YouTube"
             )
 
-        thumbnail = info.get("thumbnail")
-        if not thumbnail and isinstance(info.get("thumbnails"), list) and info["thumbnails"]:
-            thumbnail = info["thumbnails"][-1].get("url")
-        if not thumbnail and entries:
-            first = entries[0]
-            if isinstance(first, dict):
-                thumbnail = first.get("thumbnail")
-                if not thumbnail and isinstance(first.get("thumbnails"), list) and first["thumbnails"]:
-                    thumbnail = first["thumbnails"][-1].get("url")
-
-        tracks: list[dict[str, Any]] = []
-        if is_playlist:
-            for idx, entry in enumerate(entries, start=1):
-                if not isinstance(entry, dict):
-                    continue
-                entry_thumb = entry.get("thumbnail")
-                if (
-                    not entry_thumb
-                    and isinstance(entry.get("thumbnails"), list)
-                    and entry["thumbnails"]
-                ):
-                    entry_thumb = entry["thumbnails"][-1].get("url")
-                entry_id = entry.get("id") or f"track-{idx}"
-                entry_url = (
-                    entry.get("webpage_url")
-                    or entry.get("url")
-                    or (f"https://www.youtube.com/watch?v={entry['id']}" if entry.get("id") else None)
-                )
-                tracks.append(
-                    {
-                        "index": idx,
-                        "id": entry_id,
-                        "title": clean_track_title(str(entry.get("title") or f"Pista {idx}")) or f"Pista {idx}",
-                        "artist": str(entry.get("artist") or entry.get("uploader") or entry.get("channel") or ""),
-                        "url": entry_url,
-                        "duration": entry.get("duration"),
-                        "thumbnail": entry_thumb,
-                        "thumbnail_url": entry_thumb,
-                    }
-                )
+        thumbnail = self._extract_preview_thumbnail(info, entries)
+        tracks = self._build_preview_tracks(entries) if is_playlist else []
 
         result: dict[str, Any] = {
             "id": info.get("id"),
@@ -1007,14 +1478,7 @@ class YtDlpAdapter:
         }
 
         if cache_enabled:
-            now = time.monotonic()
-            with self._preview_cache_lock:
-                if target_url in self._preview_cache:
-                    del self._preview_cache[target_url]
-                self._preview_cache[target_url] = (now, copy.deepcopy(result))
-                while len(self._preview_cache) > self._preview_cache_max_entries:
-                    self._preview_cache.popitem(last=False)
-
+            self._store_cached_preview(target_url, result)
         return result
 
     def _rescue_unavailable_track(

@@ -540,11 +540,11 @@ class SqlitePersistenceAdapter:
         return [dict(row) for row in rows]
 
     def reset_quarantined_to_pending(self) -> list[dict[str, Any]]:
-        """Reset all QUARANTINE queue_items back to PENDING and return the affected rows."""
+        """Reset all QUARANTINE and FAILED queue_items back to PENDING and return the affected rows."""
         now = time.time()
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM queue_items WHERE status = 'QUARANTINE' ORDER BY id ASC"
+                "SELECT * FROM queue_items WHERE status IN ('QUARANTINE', 'FAILED') ORDER BY id ASC"
             ).fetchall()
             if not rows:
                 return []
@@ -556,7 +556,7 @@ class SqlitePersistenceAdapter:
                     error_detail = NULL,
                     latency_state = 'HEALTHY',
                     updated_at = ?
-                WHERE status = 'QUARANTINE'
+                WHERE status IN ('QUARANTINE', 'FAILED')
                 """,
                 (now,),
             )

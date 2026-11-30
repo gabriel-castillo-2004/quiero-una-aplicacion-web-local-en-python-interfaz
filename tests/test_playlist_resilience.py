@@ -103,7 +103,8 @@ def test_ytdlp_adapter_normalizes_music_playlist_url_in_preview_and_download(
     assert manifest.downloaded == ("Song One",)
     assert seen_urls == [
         ("https://www.youtube.com/playlist?list=PL123", False),
-        ("https://www.youtube.com/playlist?list=PL123", True),
+        ("https://www.youtube.com/playlist?list=PL123", False),
+        ("ytsearch1:Song One audio", True),
     ]
 
 
@@ -122,9 +123,11 @@ def test_build_ytdlp_options_sets_sleep_intervals_and_retries(tmp_path: Path) ->
         progress_hook=lambda _d: None,
     )
     assert opts["sleep_interval_requests"] == 1.5
-    assert opts["sleep_interval"] == 2
-    assert opts["max_sleep_interval"] == 5
-    assert opts["extractor_args"] == {"youtube": {"player_client": ["tv", "web_safari"]}}
+    assert opts["sleep_interval"] == 3
+    assert opts["max_sleep_interval"] == 6
+    assert opts["extractor_args"] == {"youtube": {"player_client": ["android_vr", "ios"]}}
+    assert "cookiefile" not in opts
+    assert "cookiesfrombrowser" not in opts
     assert opts["retries"] == 3
     assert opts["fragment_retries"] == 3
     assert "%(playlist_title)s" in opts["outtmpl"]
@@ -146,8 +149,10 @@ def test_ytdlp_adapter_preserves_real_title_and_url_on_error(tmp_path: Path) -> 
         mock_ydl.__exit__.return_value = False
 
         def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
-            logger = opts["logger"]
-            logger.error("[youtube] vid2abcdefg: Video unavailable")
+            if url in {"ytsearch1:Second Song audio", "scsearch1:Second Song"}:
+                logger = opts["logger"]
+                logger.error("[youtube] vid2abcdefg: Video unavailable")
+                return {"_type": "playlist", "entries": []}
             return {
                 "_type": "playlist",
                 "id": "PL123",
@@ -213,35 +218,33 @@ def test_ytdlp_adapter_preserves_real_title_and_url_on_error(tmp_path: Path) -> 
     assert failed_track.url == "https://www.youtube.com/watch?v=vid2abcdefg"
 
 
-def test_ytdlp_adapter_retries_with_android_web_client_on_403_and_recovers(
+def test_ytdlp_adapter_falls_back_to_scsearch1_on_403_and_recovers(
     tmp_path: Path,
 ) -> None:
-    attempts: list[dict[str, Any]] = []
+    calls: list[tuple[str, dict[str, Any]]] = []
 
     def fake_factory(opts: dict[str, Any]) -> Any:
-        attempts.append(dict(opts))
         mock_ydl = MagicMock()
         mock_ydl.__enter__.return_value = mock_ydl
         mock_ydl.__exit__.return_value = False
 
         def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
-            if len(attempts) == 1:
-                opts["logger"].error("[youtube] vid2: HTTP Error 403: Forbidden")
+            calls.append((url, dict(opts)))
+            if not download:
                 return {
                     "_type": "playlist",
                     "id": "PL123",
                     "title": "My Playlist",
-                    "entries": [{"id": "vid1", "title": "Song 1"}, None],
+                    "entries": [
+                        {"id": "vid1", "title": "Song 1", "artist": "Artist 1"},
+                        {"id": "vid2", "title": "Song 2", "artist": "Artist 2"},
+                    ],
                 }
-            return {
-                "_type": "playlist",
-                "id": "PL123",
-                "title": "My Playlist",
-                "entries": [
-                    {"id": "vid1", "title": "Song 1"},
-                    {"id": "vid2", "title": "Song 2"},
-                ],
-            }
+            if url.startswith("ytsearch1:") and "Song 2" in url:
+                raise RuntimeError("HTTP Error 403: Forbidden")
+            if url.startswith("scsearch1:") and "Song 2" in url:
+                return {"_type": "playlist", "entries": [{"id": "sc_vid2", "title": "Song 2"}]}
+            return {"_type": "playlist", "entries": [{"id": "yt_vid1", "title": "Song 1"}]}
 
         mock_ydl.extract_info.side_effect = fake_extract
         return mock_ydl
@@ -254,8 +257,8 @@ def test_ytdlp_adapter_retries_with_android_web_client_on_403_and_recovers(
         is_playlist=True,
         quality="192",
         track_metadata=(
-            {"index": 1, "id": "vid1", "title": "Song 1"},
-            {"index": 2, "id": "vid2", "title": "Song 2"},
+            {"index": 1, "id": "vid1", "title": "Song 1", "artist": "Artist 1"},
+            {"index": 2, "id": "vid2", "title": "Song 2", "artist": "Artist 2"},
         ),
     )
     manifest = adapter.download(
@@ -266,9 +269,15 @@ def test_ytdlp_adapter_retries_with_android_web_client_on_403_and_recovers(
         lambda: False,
     )
 
-    assert len(attempts) == 2
-    assert attempts[0]["extractor_args"] == {"youtube": {"player_client": ["tv", "web_safari"]}}
-    assert attempts[1]["extractor_args"] == {"youtube": {"player_client": ["android", "web"]}}
+    yt_calls = [(u, o) for u, o in calls if u.startswith("ytsearch1:")]
+    sc_calls = [(u, o) for u, o in calls if u.startswith("scsearch1:")]
+    assert len(yt_calls) >= 2
+    assert all(
+        o.get("extractor_args") == {"youtube": {"player_client": ["android_vr", "ios"]}}
+        for _, o in yt_calls
+    )
+    assert len(sc_calls) == 1
+    assert "Artist 2 - Song 2" in sc_calls[0][0]
     assert manifest.downloaded == ("Song 1", "Song 2")
     assert manifest.failed == ()
 
@@ -276,24 +285,30 @@ def test_ytdlp_adapter_retries_with_android_web_client_on_403_and_recovers(
 def test_ytdlp_adapter_captures_bot_error_reason_when_fallback_also_fails(
     tmp_path: Path,
 ) -> None:
-    attempts: list[dict[str, Any]] = []
+    calls: list[str] = []
 
     def fake_factory(opts: dict[str, Any]) -> Any:
-        attempts.append(dict(opts))
         mock_ydl = MagicMock()
         mock_ydl.__enter__.return_value = mock_ydl
         mock_ydl.__exit__.return_value = False
 
         def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
-            opts["logger"].error(
-                "[youtube] vid2: Sign in to confirm you're not a bot. Use --cookies-from-browser"
-            )
-            return {
-                "_type": "playlist",
-                "id": "PL123",
-                "title": "My Playlist",
-                "entries": [{"id": "vid1", "title": "Song 1"}, None],
-            }
+            calls.append(url)
+            if not download:
+                return {
+                    "_type": "playlist",
+                    "id": "PL123",
+                    "title": "My Playlist",
+                    "entries": [
+                        {"id": "vid1", "title": "Song 1", "artist": "Artist 1"},
+                        {"id": "vid2", "title": "Song 2", "artist": "Artist 2"},
+                    ],
+                }
+            if url.startswith("ytsearch1:") and "Song 2" in url:
+                raise RuntimeError("Sign in to confirm you're not a bot")
+            if url.startswith("scsearch1:") and "Song 2" in url:
+                return {"_type": "playlist", "entries": []}
+            return {"_type": "playlist", "entries": [{"id": "yt_vid1", "title": "Song 1"}]}
 
         mock_ydl.extract_info.side_effect = fake_extract
         return mock_ydl
@@ -306,8 +321,8 @@ def test_ytdlp_adapter_captures_bot_error_reason_when_fallback_also_fails(
         is_playlist=True,
         quality="192",
         track_metadata=(
-            {"index": 1, "id": "vid1", "title": "Song 1"},
-            {"index": 2, "id": "vid2", "title": "Song 2"},
+            {"index": 1, "id": "vid1", "title": "Song 1", "artist": "Artist 1"},
+            {"index": 2, "id": "vid2", "title": "Song 2", "artist": "Artist 2"},
         ),
     )
     manifest = adapter.download(
@@ -318,7 +333,8 @@ def test_ytdlp_adapter_captures_bot_error_reason_when_fallback_also_fails(
         lambda: False,
     )
 
-    assert len(attempts) == 2
+    assert any(u.startswith("ytsearch1:") and "Song 2" in u for u in calls)
+    assert any(u.startswith("scsearch1:") and "Song 2" in u for u in calls)
     assert len(manifest.failed) == 1
     assert manifest.failed[0]["title"] == "Song 2"
     assert "Sign in to confirm you're not a bot" in manifest.failed[0]["reason"]
