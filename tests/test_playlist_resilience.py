@@ -121,8 +121,10 @@ def test_build_ytdlp_options_sets_sleep_intervals_and_retries(tmp_path: Path) ->
         archive_path=tmp_path / "archive.txt",
         progress_hook=lambda _d: None,
     )
-    assert opts["sleep_interval"] == 1.5
-    assert opts["max_sleep_interval"] == 3.5
+    assert opts["sleep_interval_requests"] == 1.5
+    assert opts["sleep_interval"] == 2
+    assert opts["max_sleep_interval"] == 5
+    assert opts["extractor_args"] == {"youtube": {"player_client": ["tv", "web_safari"]}}
     assert opts["retries"] == 3
     assert opts["fragment_retries"] == 3
     assert "%(playlist_title)s" in opts["outtmpl"]
@@ -265,7 +267,7 @@ def test_ytdlp_adapter_retries_with_android_web_client_on_403_and_recovers(
     )
 
     assert len(attempts) == 2
-    assert "extractor_args" not in attempts[0]
+    assert attempts[0]["extractor_args"] == {"youtube": {"player_client": ["tv", "web_safari"]}}
     assert attempts[1]["extractor_args"] == {"youtube": {"player_client": ["android", "web"]}}
     assert manifest.downloaded == ("Song 1", "Song 2")
     assert manifest.failed == ()

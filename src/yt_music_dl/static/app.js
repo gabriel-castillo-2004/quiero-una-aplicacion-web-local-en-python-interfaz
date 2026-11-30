@@ -11,6 +11,7 @@ const concurrencySelect = document.getElementById('concurrency-select');
 const skipDuplicatesCheckbox = document.getElementById('skip-duplicates-checkbox');
 const normalizeCheckbox = document.getElementById('normalize-audio-checkbox');
 const braveCookiesCheckbox = document.getElementById('brave-cookies-checkbox');
+const cookiesFileInput = document.getElementById('cookies-file-input');
 const submitBtn = document.getElementById('submit-btn');
 const cancelBtn = document.getElementById('cancel-btn');
 const openFolderBtn = document.getElementById('open-folder-btn');
@@ -2319,6 +2320,7 @@ if (retryQuarantineBtn) {
           format,
           quality,
           use_brave_cookies: braveCookiesCheckbox ? braveCookiesCheckbox.checked : false,
+          cookies_file: cookiesFileInput ? cookiesFileInput.value.trim() : '',
         }),
       });
       if (res.ok) {
@@ -2498,6 +2500,7 @@ form.addEventListener('submit', async (e) => {
       skip_duplicates: skipDuplicatesCheckbox ? skipDuplicatesCheckbox.checked : false,
       normalize: normalizeCheckbox ? normalizeCheckbox.checked : false,
       use_brave_cookies: braveCookiesCheckbox ? braveCookiesCheckbox.checked : false,
+      cookies_file: cookiesFileInput ? cookiesFileInput.value.trim() : '',
     };
     if (previewSource && !previewSource.loading && !previewSource.error) {
       if (previewSource.is_playlist && previewSource.title) {

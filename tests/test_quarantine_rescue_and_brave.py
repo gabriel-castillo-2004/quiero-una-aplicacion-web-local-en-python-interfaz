@@ -5,11 +5,14 @@ optional Brave cookies with automatic lock fallback, and quarantine retry in Tel
 from __future__ import annotations
 
 from pathlib import Path
+import logging
 import sqlite3
 import sys
 import time
 from typing import Any
 from unittest.mock import MagicMock
+
+import pytest
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
@@ -17,7 +20,7 @@ if _SRC_DIR not in sys.path:
 
 from yt_music_dl.adapters.fs_adapter import LocalFileSystemAdapter
 from yt_music_dl.adapters.sqlite_adapter import SqlitePersistenceAdapter
-from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter, classify_error
+from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter, build_ytdlp_options, classify_error
 from yt_music_dl.app import create_app
 from yt_music_dl.event_bus import InMemoryEventBus
 from yt_music_dl.job_manager import JobManager
@@ -242,8 +245,10 @@ def test_ytsearch1_fallback_still_quarantines_when_search_also_fails(tmp_path: P
 
 def test_brave_cookies_option_passed_to_ytdlp_and_falls_back_when_locked(
     tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     seen_cookie_opts: list[Any] = []
+    snapshots: list[ProgressSnapshot] = []
 
     def fake_factory(opts: dict[str, Any]) -> Any:
         mock_ydl = MagicMock()
@@ -269,18 +274,21 @@ def test_brave_cookies_option_passed_to_ytdlp_and_falls_back_when_locked(
         use_brave_cookies=True,
     )
 
-    manifest = adapter.download(
-        req,
-        tmp_path / "staging",
-        tmp_path / "archive.txt",
-        lambda _snap: None,
-        lambda: False,
-    )
+    with caplog.at_level(logging.WARNING):
+        manifest = adapter.download(
+            req,
+            tmp_path / "staging",
+            tmp_path / "archive.txt",
+            snapshots.append,
+            lambda: False,
+        )
 
     assert len(seen_cookie_opts) == 2
     assert seen_cookie_opts[0] == ("brave",)
     assert seen_cookie_opts[1] is None
     assert manifest.downloaded == ("Unlocked Track",)
+    combined_logs = (caplog.text + " " + " ".join(s.message for s in snapshots)).lower()
+    assert "brave" in combined_logs or "cookie" in combined_logs
 
 
 def test_brave_cookies_checkbox_in_ui_and_api(tmp_path: Path) -> None:
@@ -401,3 +409,130 @@ def test_retry_quarantine_endpoint_resets_quarantined_tracks_without_duplicating
     assert all(
         "vid_done0001" not in call.url for call in dl.calls
     )
+
+
+# ---------------------------------------------------------------------------
+# 4. Soporte directo para cookies.txt y prevención antibloqueo
+# ---------------------------------------------------------------------------
+
+
+def test_cookies_txt_autodetected_and_passed_to_ytdlp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cookies_file = tmp_path / "cookies.txt"
+    cookies_file.write_text("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tFALSE\t0\tSID\tval\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    req = DownloadRequest(
+        url="https://www.youtube.com/watch?v=vid00123456",
+        dest_dir=tmp_path / "music",
+        audio_format="mp3",
+        quality="192",
+    )
+    opts = build_ytdlp_options(
+        request=req,
+        staging_dir=tmp_path / "staging",
+        archive_path=tmp_path / "archive.txt",
+        progress_hook=lambda _d: None,
+    )
+    assert opts.get("cookiefile")
+    assert str(opts["cookiefile"]).endswith("cookies.txt")
+    assert Path(opts["cookiefile"]).exists()
+
+    seen_cookiefiles: list[Any] = []
+
+    def fake_factory(ydl_opts: dict[str, Any]) -> Any:
+        seen_cookiefiles.append(ydl_opts.get("cookiefile"))
+        mock_ydl = MagicMock()
+        mock_ydl.__enter__.return_value = mock_ydl
+        mock_ydl.__exit__.return_value = False
+        mock_ydl.extract_info.return_value = {"id": "vid00123456", "title": "Cookie Track"}
+        return mock_ydl
+
+    adapter = YtDlpAdapter(ydl_factory=fake_factory)
+    manifest = adapter.download(
+        req,
+        tmp_path / "staging",
+        tmp_path / "archive.txt",
+        lambda _snap: None,
+        lambda: False,
+    )
+    assert manifest.downloaded == ("Cookie Track",)
+    assert seen_cookiefiles
+    assert all(str(cf).endswith("cookies.txt") for cf in seen_cookiefiles)
+
+
+def test_cookies_txt_option_in_downloads_ui(tmp_path: Path) -> None:
+    app, _, _, _ = _make_test_app(tmp_path)
+    client = app.test_client()
+
+    html = client.get("/").get_data(as_text=True)
+    js = client.get("/static/app.js").get_data(as_text=True)
+
+    assert "cookies.txt" in html
+    assert "Usar cookies de Brave para evitar bloqueos" in html
+    assert "cookies" in js.lower()
+
+
+def test_ytdlp_options_include_antibot_sleep_and_tv_web_safari_client(
+    tmp_path: Path,
+) -> None:
+    req = DownloadRequest(
+        url="https://www.youtube.com/playlist?list=PL123",
+        dest_dir=tmp_path / "music",
+        audio_format="mp3",
+        is_playlist=True,
+        quality="192",
+    )
+    opts = build_ytdlp_options(
+        request=req,
+        staging_dir=tmp_path / "staging",
+        archive_path=tmp_path / "archive.txt",
+        progress_hook=lambda _d: None,
+    )
+    assert opts.get("sleep_interval_requests") == 1.5
+    assert opts.get("sleep_interval") == 2
+    assert opts.get("max_sleep_interval") == 5
+    assert opts.get("extractor_args") == {"youtube": {"player_client": ["tv", "web_safari"]}}
+
+
+def test_quarantine_retry_uses_cookies_txt_without_duplicating_archive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cookies_file = tmp_path / "cookies.txt"
+    cookies_file.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    archive_path = tmp_path / "archive.txt"
+    archive_path.write_text("youtube vid_done0001\n", encoding="utf-8")
+
+    seen_opts: list[dict[str, Any]] = []
+
+    def fake_factory(ydl_opts: dict[str, Any]) -> Any:
+        seen_opts.append(dict(ydl_opts))
+        mock_ydl = MagicMock()
+        mock_ydl.__enter__.return_value = mock_ydl
+        mock_ydl.__exit__.return_value = False
+        mock_ydl.extract_info.return_value = {"id": "vid_bad00002", "title": "Rescued Track"}
+        return mock_ydl
+
+    adapter = YtDlpAdapter(ydl_factory=fake_factory)
+    req = DownloadRequest(
+        url="https://music.youtube.com/watch?v=vid_bad00002",
+        dest_dir=tmp_path / "music",
+        audio_format="mp3",
+        quality="192",
+    )
+    manifest = adapter.download(
+        req,
+        tmp_path / "staging",
+        archive_path,
+        lambda _snap: None,
+        lambda: False,
+    )
+    assert seen_opts
+    assert str(seen_opts[0].get("cookiefile", "")).endswith("cookies.txt")
+    assert manifest.downloaded == ("Rescued Track",)
+    assert "vid_done0001" in archive_path.read_text(encoding="utf-8")

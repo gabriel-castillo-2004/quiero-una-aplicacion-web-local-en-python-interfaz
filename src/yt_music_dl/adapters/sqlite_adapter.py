@@ -136,6 +136,7 @@ class SqlitePersistenceAdapter:
             ),
             "skip_duplicates": job.request.skip_duplicates,
             "use_brave_cookies": job.request.use_brave_cookies,
+            "cookies_file": job.request.cookies_file,
         }
         progress_json = (
             json.dumps(job.progress.to_dict()) if job.progress is not None else None
@@ -355,6 +356,7 @@ class SqlitePersistenceAdapter:
             selected_tracks=selected_tracks,
             skip_duplicates=bool(req_data.get("skip_duplicates", False)),
             use_brave_cookies=bool(req_data.get("use_brave_cookies", False)),
+            cookies_file=req_data.get("cookies_file"),
         )
 
         progress: ProgressSnapshot | None = None
