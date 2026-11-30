@@ -13,6 +13,7 @@ import uuid
 
 from yt_music_dl.adapters.ytdlp_adapter import (
     CancelledDownloadError,
+    FatalDownloadError,
     YtDlpAdapter,
     classify_error,
 )
@@ -889,6 +890,92 @@ class JobManager:
 
         return on_progress
 
+    def _emit_retry_state(
+        self,
+        job: JobState,
+        job_id: str,
+        worker_idx: int,
+        attempt: int,
+        max_attempts: int,
+        failed_stage: str,
+        category: str,
+        err_str: str,
+    ) -> None:
+        """Log and publish worker/job progress for a scheduled download retry."""
+        self._append_live_log(
+            "warning",
+            f"[Worker #{worker_idx + 1}] Reintento {attempt}/{max_attempts} ({failed_stage}): {err_str}",
+            worker_id=worker_idx + 1,
+            stage=failed_stage,
+            track=job.request.url,
+            job_id=job_id,
+        )
+        retry_lat_state = "STALLED" if category == "STALLED_HEARTBEAT" else "RETRYING"
+        self._set_worker_state(
+            worker_idx,
+            status="retrying",
+            job_id=job_id,
+            latency_state=retry_lat_state,
+            latency_label="Reintentando",
+            message=f"Reintentando ({attempt}/{max_attempts})",
+        )
+        self._event_bus.publish(
+            job_id,
+            "progress",
+            ProgressSnapshot(
+                job_id=job_id,
+                status="downloading",
+                progress=0.0,
+                message=f"Reintentando ({attempt}/{max_attempts}): {err_str}",
+                latency_state=retry_lat_state,
+                latency_label="Reintentando",
+                last_heartbeat_at=time.time(),
+            ).to_dict(),
+        )
+        time.sleep(0.02)
+
+    def _record_definitive_failure(
+        self,
+        job: JobState,
+        job_id: str,
+        worker_idx: int,
+        attempt: int,
+        failed_stage: str,
+        category: str,
+        ytdlp_cmd: str,
+        err_str: str,
+    ) -> None:
+        """Persist definitive download failure and quarantine status."""
+        self._append_live_log(
+            "error",
+            f"[Worker #{worker_idx + 1}] Fallo definitivo ({failed_stage}): {err_str}",
+            worker_id=worker_idx + 1,
+            stage=failed_stage,
+            track=job.request.url,
+            job_id=job_id,
+        )
+        self._record_failed_track(
+            job_id=job_id,
+            title=job.request.url,
+            url=job.request.url,
+            audio_format=job.request.audio_format,
+            dest_dir=str(job.request.dest_dir),
+            error_category=category,
+            failed_stage=failed_stage,
+            error_detail=err_str[:500],
+            ytdlp_command=ytdlp_cmd,
+        )
+        self._update_queue_item(
+            job_id,
+            status="QUARANTINE",
+            attempts=attempt,
+            error_category=category,
+            error_detail=err_str[:500],
+            failed_stage=failed_stage,
+            ytdlp_command=ytdlp_cmd,
+            latency_state="ERROR",
+        )
+
     def _run_download_with_retries(
         self,
         job: JobState,
@@ -935,67 +1022,17 @@ class JobManager:
                     ytdlp_command=ytdlp_cmd,
                     latency_state=lat_state,
                 )
-                if attempt < max_attempts and not cancel_ev.is_set():
-                    self._append_live_log(
-                        "warning",
-                        f"[Worker #{worker_idx + 1}] Reintento {attempt}/{max_attempts} ({failed_stage}): {err_str}",
-                        worker_id=worker_idx + 1,
-                        stage=failed_stage,
-                        track=job.request.url,
-                        job_id=job_id,
+                if (
+                    attempt < max_attempts
+                    and not cancel_ev.is_set()
+                    and not isinstance(exc, FatalDownloadError)
+                ):
+                    self._emit_retry_state(
+                        job, job_id, worker_idx, attempt, max_attempts, failed_stage, category, err_str
                     )
-                    retry_lat_state = "STALLED" if category == "STALLED_HEARTBEAT" else "RETRYING"
-                    self._set_worker_state(
-                        worker_idx,
-                        status="retrying",
-                        job_id=job_id,
-                        latency_state=retry_lat_state,
-                        latency_label="Reintentando",
-                        message=f"Reintentando ({attempt}/{max_attempts})",
-                    )
-                    self._event_bus.publish(
-                        job_id,
-                        "progress",
-                        ProgressSnapshot(
-                            job_id=job_id,
-                            status="downloading",
-                            progress=0.0,
-                            message=f"Reintentando ({attempt}/{max_attempts}): {err_str}",
-                            latency_state=retry_lat_state,
-                            latency_label="Reintentando",
-                            last_heartbeat_at=time.time(),
-                        ).to_dict(),
-                    )
-                    time.sleep(0.02)
                     continue
-                self._append_live_log(
-                    "error",
-                    f"[Worker #{worker_idx + 1}] Fallo definitivo ({failed_stage}): {err_str}",
-                    worker_id=worker_idx + 1,
-                    stage=failed_stage,
-                    track=job.request.url,
-                    job_id=job_id,
-                )
-                self._record_failed_track(
-                    job_id=job_id,
-                    title=job.request.url,
-                    url=job.request.url,
-                    audio_format=job.request.audio_format,
-                    dest_dir=str(job.request.dest_dir),
-                    error_category=category,
-                    failed_stage=failed_stage,
-                    error_detail=err_str[:500],
-                    ytdlp_command=ytdlp_cmd,
-                )
-                self._update_queue_item(
-                    job_id,
-                    status="QUARANTINE",
-                    attempts=attempt,
-                    error_category=category,
-                    error_detail=err_str[:500],
-                    failed_stage=failed_stage,
-                    ytdlp_command=ytdlp_cmd,
-                    latency_state="ERROR",
+                self._record_definitive_failure(
+                    job, job_id, worker_idx, attempt, failed_stage, category, ytdlp_cmd, err_str
                 )
                 raise
         raise FatalDownloadError("Exhausted download attempts")
