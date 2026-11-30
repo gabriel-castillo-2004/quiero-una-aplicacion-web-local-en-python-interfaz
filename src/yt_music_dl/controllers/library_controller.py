@@ -202,149 +202,199 @@ def _parse_format_and_quality(payload: dict[str, Any]) -> tuple[AudioFormat, str
     return cast(AudioFormat, raw_format), raw_quality
 
 
-def create_library_blueprint(
-    *,
-    job_manager: JobManager,
-    fs: FileSystemPort,
-    preview_adapter: YtDlpAdapter,
-) -> Blueprint:
-    """Build the Blueprint for library listing, audio streaming, and playlist sync."""
-    bp = Blueprint("library", __name__)
+def _resolve_library_dir_from_request(fs: FileSystemPort) -> Path:
+    raw_dest = request.args.get("dest_dir")
+    if raw_dest and raw_dest.strip():
+        return fs.resolve_dir(raw_dest)
+    return fs.default_music_dir().resolve()
 
-    def _resolve_library_dir() -> Path:
-        raw_dest = request.args.get("dest_dir")
-        if raw_dest and raw_dest.strip():
-            return fs.resolve_dir(raw_dest)
-        return fs.default_music_dir().resolve()
 
-    @bp.get("/api/library")
-    def list_library() -> tuple[Response, int]:
-        try:
-            library_dir = _resolve_library_dir()
-        except (OSError, ValueError) as exc:
-            return jsonify({"error": f"Invalid library directory: {exc}"}), 400
+def _handle_list_library(job_manager: JobManager, fs: FileSystemPort) -> tuple[Response, int]:
+    try:
+        library_dir = _resolve_library_dir_from_request(fs)
+    except (OSError, ValueError) as exc:
+        return jsonify({"error": f"Invalid library directory: {exc}"}), 400
 
-        list_fn = getattr(fs, "list_audio_files", None)
-        items = (
-            list_fn(library_dir)
-            if callable(list_fn)
-            else LocalFileSystemAdapter().list_audio_files(library_dir)
-        )
+    list_fn = getattr(fs, "list_audio_files", None)
+    items = (
+        list_fn(library_dir)
+        if callable(list_fn)
+        else LocalFileSystemAdapter().list_audio_files(library_dir)
+    )
 
-        query = (request.args.get("q") or "").strip().lower()
-        fmt = (request.args.get("format") or "").strip().lower()
-        if query:
-            items = [
-                it
-                for it in items
-                if query in str(it.get("name", "")).lower()
-                or query in str(it.get("relative_path", "")).lower()
-                or query in str(it.get("folder", "")).lower()
-            ]
-        if fmt:
-            items = [it for it in items if str(it.get("format", "")).lower() == fmt]
-
-        list_playlists_fn = getattr(job_manager, "list_saved_playlists", None)
-        saved_list = list_playlists_fn() if callable(list_playlists_fn) else []
-        saved_by_folder: dict[str, dict[str, Any]] = {
-            str(pl.get("folder_name", "")): pl for pl in saved_list if pl.get("folder_name")
-        }
-
-        grouped: dict[str, list[dict[str, Any]]] = {}
-        for it in items:
-            grouped.setdefault(str(it.get("folder") or ""), []).append(it)
-
-        if not fmt:
-            lib_dir_str = str(library_dir)
-            for folder_key, pl in saved_by_folder.items():
-                if folder_key in grouped:
-                    continue
-                pl_dest = str(pl.get("dest_dir") or "").strip()
-                if pl_dest:
-                    try:
-                        if str(fs.resolve_dir(pl_dest)) != lib_dir_str:
-                            continue
-                    except Exception:
-                        if pl_dest != lib_dir_str:
-                            continue
-                pl_title = str(pl.get("title") or folder_key)
-                if query and query not in folder_key.lower() and query not in pl_title.lower():
-                    continue
-                grouped[folder_key] = []
-
-        playlists_out = [
-            _build_playlist_summary(
-                folder_key,
-                folder_tracks,
-                saved_by_folder.get(folder_key) or saved_by_folder.get(folder_key or "Raíz"),
-                fs,
-            )
-            for folder_key, folder_tracks in sorted(grouped.items(), key=lambda kv: kv[0].lower())
+    query = (request.args.get("q") or "").strip().lower()
+    fmt = (request.args.get("format") or "").strip().lower()
+    if query:
+        items = [
+            it
+            for it in items
+            if query in str(it.get("name", "")).lower()
+            or query in str(it.get("relative_path", "")).lower()
+            or query in str(it.get("folder", "")).lower()
         ]
+    if fmt:
+        items = [it for it in items if str(it.get("format", "")).lower() == fmt]
 
-        list_queue_fn = getattr(job_manager, "list_queue_items", None)
-        queue_items = list_queue_fn(limit=200) if callable(list_queue_fn) else []
+    list_playlists_fn = getattr(job_manager, "list_saved_playlists", None)
+    saved_list = list_playlists_fn() if callable(list_playlists_fn) else []
+    saved_by_folder: dict[str, dict[str, Any]] = {
+        str(pl.get("folder_name", "")): pl for pl in saved_list if pl.get("folder_name")
+    }
 
-        return (
-            jsonify(
-                {
-                    "directory": str(library_dir),
-                    "tracks": items,
-                    "playlists": playlists_out,
-                    "queue_items": queue_items,
-                }
-            ),
-            200,
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for it in items:
+        grouped.setdefault(str(it.get("folder") or ""), []).append(it)
+
+    if not fmt:
+        lib_dir_str = str(library_dir)
+        for folder_key, pl in saved_by_folder.items():
+            if folder_key in grouped:
+                continue
+            pl_dest = str(pl.get("dest_dir") or "").strip()
+            if pl_dest:
+                try:
+                    if str(fs.resolve_dir(pl_dest)) != lib_dir_str:
+                        continue
+                except Exception:
+                    if pl_dest != lib_dir_str:
+                        continue
+            pl_title = str(pl.get("title") or folder_key)
+            if query and query not in folder_key.lower() and query not in pl_title.lower():
+                continue
+            grouped[folder_key] = []
+
+    playlists_out = [
+        _build_playlist_summary(
+            folder_key,
+            folder_tracks,
+            saved_by_folder.get(folder_key) or saved_by_folder.get(folder_key or "Raíz"),
+            fs,
+        )
+        for folder_key, folder_tracks in sorted(grouped.items(), key=lambda kv: kv[0].lower())
+    ]
+
+    list_queue_fn = getattr(job_manager, "list_queue_items", None)
+    queue_items = list_queue_fn(limit=200) if callable(list_queue_fn) else []
+    return (
+        jsonify(
+            {
+                "directory": str(library_dir),
+                "tracks": items,
+                "playlists": playlists_out,
+                "queue_items": queue_items,
+            }
+        ),
+        200,
+    )
+
+
+def _handle_sync_playlist(
+    job_manager: JobManager, fs: FileSystemPort, preview_adapter: YtDlpAdapter
+) -> tuple[Response, int]:
+    payload: dict[str, Any] = request.get_json(silent=True) or {}
+    folder = str(payload.get("folder") or "").strip()
+    raw_url = str(payload.get("url") or "").strip()
+    raw_dest = str(payload.get("dest_dir") or fs.default_music_dir())
+    audio_format, raw_quality = _parse_format_and_quality(payload)
+
+    if not raw_url and folder and hasattr(job_manager, "get_saved_playlist"):
+        saved = job_manager.get_saved_playlist(folder)
+        if saved:
+            raw_url = str(saved.get("url") or "")
+
+    if not raw_url:
+        return jsonify({"error": "No hay URL guardada para esta playlist."}), 400
+
+    try:
+        clean_url = validate_youtube_url(raw_url)
+        dest_path = validate_destination_dir(raw_dest, fs)
+    except ValidationError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    try:
+        metadata = preview_adapter.preview(clean_url, refresh=True)
+    except Exception as exc:
+        return jsonify({"error": f"No se pudo inspeccionar la playlist: {exc}"}), 422
+
+    tracks = metadata.get("tracks") or []
+    pl_title = str(metadata.get("title") or folder or "Playlist")
+    folder_name = folder or fs.sanitize_name(pl_title)
+    missing_indices, missing_tracks = _find_missing_playlist_tracks(
+        tracks, dest_path / folder_name, fs
+    )
+
+    if hasattr(job_manager, "save_playlist_meta"):
+        job_manager.save_playlist_meta(
+            folder_name=folder_name,
+            url=clean_url,
+            title=pl_title,
+            thumbnail_url=metadata.get("thumbnail") or metadata.get("thumbnail_url"),
+            expected_count=len(tracks),
+            tracks=tracks,
+            dest_dir=str(dest_path),
         )
 
-    @bp.get("/api/library/audio")
-    def stream_library_audio() -> Response | tuple[Response, int]:
-        raw_path = request.args.get("path", "")
+    if not missing_indices:
+        return jsonify({"status": "up_to_date", "missing_count": 0, "folder": folder_name}), 200
+
+    req = DownloadRequest(
+        url=clean_url,
+        dest_dir=dest_path,
+        audio_format=audio_format,
+        is_playlist=True,
+        quality=raw_quality,
+        selected_tracks=tuple(missing_indices),
+        skip_duplicates=True,
+        track_metadata=tuple(missing_tracks),
+    )
+    job = job_manager.submit_job(req)
+    return (
+        jsonify(
+            {
+                "status": "queued",
+                "job_id": job.job_id,
+                "folder": folder_name,
+                "missing_count": len(missing_indices),
+            }
+        ),
+        201,
+    )
+
+
+def _handle_sync_all_playlists(
+    job_manager: JobManager, fs: FileSystemPort, preview_adapter: YtDlpAdapter
+) -> tuple[Response, int]:
+    payload: dict[str, Any] = request.get_json(silent=True) or {}
+    raw_dest = str(payload.get("dest_dir") or fs.default_music_dir())
+    audio_format, raw_quality = _parse_format_and_quality(payload)
+
+    try:
+        dest_path = validate_destination_dir(raw_dest, fs)
+    except ValidationError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    saved_list = (
+        job_manager.list_saved_playlists()
+        if hasattr(job_manager, "list_saved_playlists")
+        else []
+    )
+    queued_jobs: list[dict[str, Any]] = []
+    up_to_date: list[str] = []
+    errors: list[dict[str, str]] = []
+
+    for pl in saved_list:
+        pl_url = str(pl.get("url") or "").strip()
+        folder_name = str(pl.get("folder_name") or "").strip()
+        if not pl_url or not folder_name:
+            continue
         try:
-            library_dir = _resolve_library_dir()
-        except (OSError, ValueError) as exc:
-            return jsonify({"error": f"Invalid library directory: {exc}"}), 400
-
-        try:
-            target = resolve_safe_library_path(library_dir, raw_path)
-        except ValidationError as exc:
-            return jsonify({"error": str(exc)}), 403
-
-        if not target.is_file():
-            return jsonify({"error": "Audio file not found"}), 404
-
-        return _serve_audio_with_range(target)
-
-    @bp.post("/api/library/sync-playlist")
-    def sync_playlist() -> tuple[Response, int]:
-        payload: dict[str, Any] = request.get_json(silent=True) or {}
-        folder = str(payload.get("folder") or "").strip()
-        raw_url = str(payload.get("url") or "").strip()
-        raw_dest = str(payload.get("dest_dir") or fs.default_music_dir())
-        audio_format, raw_quality = _parse_format_and_quality(payload)
-
-        if not raw_url and folder and hasattr(job_manager, "get_saved_playlist"):
-            saved = job_manager.get_saved_playlist(folder)
-            if saved:
-                raw_url = str(saved.get("url") or "")
-
-        if not raw_url:
-            return jsonify({"error": "No hay URL guardada para esta playlist."}), 400
-
-        try:
-            clean_url = validate_youtube_url(raw_url)
-            dest_path = validate_destination_dir(raw_dest, fs)
-        except ValidationError as exc:
-            return jsonify({"error": str(exc)}), 400
-
-        try:
+            clean_url = validate_youtube_url(pl_url)
             metadata = preview_adapter.preview(clean_url, refresh=True)
         except Exception as exc:
-            return jsonify({"error": f"No se pudo inspeccionar la playlist: {exc}"}), 422
+            errors.append({"folder": folder_name, "error": str(exc)})
+            continue
 
         tracks = metadata.get("tracks") or []
-        pl_title = str(metadata.get("title") or folder or "Playlist")
-        folder_name = folder or fs.sanitize_name(pl_title)
         missing_indices, missing_tracks = _find_missing_playlist_tracks(
             tracks, dest_path / folder_name, fs
         )
@@ -353,7 +403,7 @@ def create_library_blueprint(
             job_manager.save_playlist_meta(
                 folder_name=folder_name,
                 url=clean_url,
-                title=pl_title,
+                title=str(metadata.get("title") or folder_name),
                 thumbnail_url=metadata.get("thumbnail") or metadata.get("thumbnail_url"),
                 expected_count=len(tracks),
                 tracks=tracks,
@@ -361,7 +411,8 @@ def create_library_blueprint(
             )
 
         if not missing_indices:
-            return jsonify({"status": "up_to_date", "missing_count": 0, "folder": folder_name}), 200
+            up_to_date.append(folder_name)
+            continue
 
         req = DownloadRequest(
             url=clean_url,
@@ -374,98 +425,53 @@ def create_library_blueprint(
             track_metadata=tuple(missing_tracks),
         )
         job = job_manager.submit_job(req)
-        return (
-            jsonify(
-                {
-                    "status": "queued",
-                    "job_id": job.job_id,
-                    "folder": folder_name,
-                    "missing_count": len(missing_indices),
-                }
-            ),
-            201,
+        queued_jobs.append(
+            {
+                "job_id": job.job_id,
+                "folder": folder_name,
+                "missing_count": len(missing_indices),
+            }
         )
+
+    return jsonify({"queued_jobs": queued_jobs, "up_to_date": up_to_date, "errors": errors}), 200
+
+
+def create_library_blueprint(
+    *,
+    job_manager: JobManager,
+    fs: FileSystemPort,
+    preview_adapter: YtDlpAdapter,
+) -> Blueprint:
+    """Build the Blueprint for library listing, audio streaming, and playlist sync."""
+    bp = Blueprint("library", __name__)
+
+    @bp.get("/api/library")
+    def list_library() -> tuple[Response, int]:
+        return _handle_list_library(job_manager, fs)
+
+    @bp.get("/api/library/audio")
+    def stream_library_audio() -> Response | tuple[Response, int]:
+        raw_path = request.args.get("path", "")
+        try:
+            library_dir = _resolve_library_dir_from_request(fs)
+        except (OSError, ValueError) as exc:
+            return jsonify({"error": f"Invalid library directory: {exc}"}), 400
+
+        try:
+            target = resolve_safe_library_path(library_dir, raw_path)
+        except ValidationError as exc:
+            return jsonify({"error": str(exc)}), 403
+
+        if not target.is_file():
+            return jsonify({"error": "Audio file not found"}), 404
+        return _serve_audio_with_range(target)
+
+    @bp.post("/api/library/sync-playlist")
+    def sync_playlist() -> tuple[Response, int]:
+        return _handle_sync_playlist(job_manager, fs, preview_adapter)
 
     @bp.post("/api/library/sync-all")
     def sync_all_playlists() -> tuple[Response, int]:
-        payload: dict[str, Any] = request.get_json(silent=True) or {}
-        raw_dest = str(payload.get("dest_dir") or fs.default_music_dir())
-        audio_format, raw_quality = _parse_format_and_quality(payload)
-
-        try:
-            dest_path = validate_destination_dir(raw_dest, fs)
-        except ValidationError as exc:
-            return jsonify({"error": str(exc)}), 400
-
-        saved_list = (
-            job_manager.list_saved_playlists()
-            if hasattr(job_manager, "list_saved_playlists")
-            else []
-        )
-        queued_jobs: list[dict[str, Any]] = []
-        up_to_date: list[str] = []
-        errors: list[dict[str, str]] = []
-
-        for pl in saved_list:
-            pl_url = str(pl.get("url") or "").strip()
-            folder_name = str(pl.get("folder_name") or "").strip()
-            if not pl_url or not folder_name:
-                continue
-            try:
-                clean_url = validate_youtube_url(pl_url)
-                metadata = preview_adapter.preview(clean_url, refresh=True)
-            except Exception as exc:
-                errors.append({"folder": folder_name, "error": str(exc)})
-                continue
-
-            tracks = metadata.get("tracks") or []
-            missing_indices, missing_tracks = _find_missing_playlist_tracks(
-                tracks, dest_path / folder_name, fs
-            )
-
-            if hasattr(job_manager, "save_playlist_meta"):
-                job_manager.save_playlist_meta(
-                    folder_name=folder_name,
-                    url=clean_url,
-                    title=str(metadata.get("title") or folder_name),
-                    thumbnail_url=metadata.get("thumbnail") or metadata.get("thumbnail_url"),
-                    expected_count=len(tracks),
-                    tracks=tracks,
-                    dest_dir=str(dest_path),
-                )
-
-            if not missing_indices:
-                up_to_date.append(folder_name)
-                continue
-
-            req = DownloadRequest(
-                url=clean_url,
-                dest_dir=dest_path,
-                audio_format=audio_format,
-                is_playlist=True,
-                quality=raw_quality,
-                selected_tracks=tuple(missing_indices),
-                skip_duplicates=True,
-                track_metadata=tuple(missing_tracks),
-            )
-            job = job_manager.submit_job(req)
-            queued_jobs.append(
-                {
-                    "job_id": job.job_id,
-                    "folder": folder_name,
-                    "missing_count": len(missing_indices),
-                }
-            )
-
-        return (
-            jsonify(
-                {
-                    "queued_jobs": queued_jobs,
-                    "up_to_date": up_to_date,
-                    "errors": errors,
-                }
-            ),
-            200,
-        )
+        return _handle_sync_all_playlists(job_manager, fs, preview_adapter)
 
     return bp
