@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import time
 from typing import Any
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
@@ -133,5 +134,39 @@ def test_downloads_ui_deduplicates_resumed_playlist_progress_bar(tmp_path: Path)
         # When resuming/updating the same playlist, existing entry should be matched/updated
         # rather than blindly pushing duplicate bars.
         assert "queuedPlaylistsState.findIndex" in js or "queuedPlaylistsState.find(" in js
+    finally:
+        manager.shutdown()
+
+
+def test_engine_health_stalled_only_when_all_active_workers_exceed_90s(tmp_path: Path) -> None:
+    app, manager = _make_test_app(tmp_path)
+    try:
+        now = time.time()
+        with manager._lock:
+            manager._worker_states[1] = {
+                "worker_id": 1,
+                "status": "downloading",
+                "last_heartbeat_at": now - 120.0,
+                "latency_state": "OK",
+            }
+            manager._worker_states[2] = {
+                "worker_id": 2,
+                "status": "downloading",
+                "last_heartbeat_at": now - 5.0,
+                "latency_state": "OK",
+            }
+
+        # Worker #2 is still reporting progress within 90s -> must NOT report STALLED
+        telemetry_partial = manager.get_telemetry()
+        assert telemetry_partial["engine_health"]["state"] == "HEALTHY"
+        assert "Atascado" not in telemetry_partial["engine_health"]["label"]
+
+        # Both active workers exceed 90s without heartbeat -> must report STALLED / Atascado
+        with manager._lock:
+            manager._worker_states[2]["last_heartbeat_at"] = now - 95.0
+
+        telemetry_all_stalled = manager.get_telemetry()
+        assert telemetry_all_stalled["engine_health"]["state"] == "STALLED"
+        assert "Atascado" in telemetry_all_stalled["engine_health"]["label"]
     finally:
         manager.shutdown()
