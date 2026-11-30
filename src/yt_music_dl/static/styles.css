@@ -1553,3 +1553,60 @@ a.btn-secondary.btn-xs {
   background: rgba(255, 255, 255, 0.03);
   border-radius: 8px;
 }
+
+.error-inspector-panel {
+  margin-top: 1rem;
+}
+
+.panel-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.65rem;
+}
+
+.panel-header-row h3 {
+  margin: 0;
+}
+
+.telemetry-table-wrap {
+  overflow-x: auto;
+}
+
+.error-detail-cell {
+  max-width: 340px;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+}
+
+.error-actions-cell {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.badge-stage {
+  background: rgba(139, 92, 246, 0.16);
+  border-color: rgba(139, 92, 246, 0.4);
+  color: #ddd6fe;
+}
+
+.live-log-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin: 0.65rem 0;
+}
+
+.live-log-entry.is-error {
+  color: #fca5a5;
+}
+
+.live-log-entry.is-warning {
+  color: #fcd34d;
+}

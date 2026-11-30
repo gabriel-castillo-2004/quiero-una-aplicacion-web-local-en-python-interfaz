@@ -69,6 +69,7 @@ const showMoreHistoryBtn = document.getElementById('show-more-history-btn');
 const clearFailedHistoryBtn = document.getElementById('clear-failed-history-btn');
 
 const tabDownloader = document.getElementById('tab-downloader');
+const activeDownloadsBadge = document.getElementById('active-downloads-badge');
 const tabLibrary = document.getElementById('tab-library');
 const tabTelemetry = document.getElementById('tab-telemetry');
 const downloaderWorkspace = document.getElementById('downloader-workspace');
@@ -90,10 +91,17 @@ const kpiQuarantine = document.getElementById('kpi-quarantine');
 const retryQuarantineBtn = document.getElementById('retry-quarantine-btn');
 const kpiCircuitBreaker = document.getElementById('kpi-circuit-breaker');
 const failureCausesBody = document.getElementById('failure-causes-body');
+const failedTracksBody = document.getElementById('failed-tracks-body');
+const copyAllErrorsBtn = document.getElementById('copy-all-errors-btn');
 const diagYtdlpVersion = document.getElementById('diag-ytdlp-version');
 const diagFfmpegStatus = document.getElementById('diag-ffmpeg-status');
 const diagDiskFree = document.getElementById('diag-disk-free');
 const workerLiveLog = document.getElementById('worker-live-log');
+const liveLogFilters = document.getElementById('live-log-filters');
+const copyLiveLogBtn = document.getElementById('copy-live-log-btn');
+let activeLogFilter = 'all';
+let lastFailedTracks = [];
+let lastLiveLogs = [];
 
 let historyDisplayLimit = 20;
 let queuedPlaylistsState = [];
@@ -1585,8 +1593,12 @@ function applySnapshot(data) {
   animateProgressBar(pct);
   if (progressPercent) progressPercent.textContent = `${pct}%`;
   progressMsg.textContent = data.message || '';
-  if (data.current_track) {
+  if (status === 'completed' || pct >= 100) {
+    trackTitle.textContent = 'Descarga completada';
+  } else if (data.current_track) {
     trackTitle.textContent = data.current_track;
+  }
+  if (data.current_track) {
     updateLiveQueueForProgress(data.current_track, data);
   }
   if (data.thumbnail_url) {
@@ -1625,7 +1637,7 @@ function applySnapshot(data) {
       const dl = data.downloaded_count ?? (data.manifest ? data.manifest.downloaded.length : 0);
       const sk = data.skipped_count ?? (data.manifest ? data.manifest.skipped_archive.length : 0);
       const fl = data.failed_count ?? (data.manifest ? data.manifest.failed.length : 0);
-      summaryText = `Descargadas: ${dl} | Saltadas: ${sk} | Fallidas: ${fl}`;
+      summaryText = `Descargadas: ${dl} | Ya existían: ${sk} | En cuarentena: ${fl}`;
     } else if (status === 'failed') {
       summaryText = `Error: ${data.error || data.message || 'Fallo en la descarga'}`;
       if (queueTracksState.length > 0 && currentJobMeta) {
@@ -2425,6 +2437,12 @@ async function loadTelemetry() {
     lastTelemetryData = data;
     updateEngineHealthPill(data);
 
+    if (activeDownloadsBadge) {
+      const totalActive = Number(data.pending_count || 0) + Number(data.active_downloads || 0);
+      activeDownloadsBadge.textContent = String(totalActive);
+      activeDownloadsBadge.hidden = totalActive <= 0;
+    }
+
     if (kpiAvgTrack) {
       kpiAvgTrack.textContent = `${(Number(data.avg_track_ms || 0) / 1000).toFixed(1)} s`;
     }
@@ -2477,19 +2495,172 @@ async function loadTelemetry() {
       }
     }
 
-    if (workerLiveLog) {
-      const workers = Array.isArray(data.workers) ? data.workers : [];
-      renderWorkerActivityLine(workers);
-      workerLiveLog.replaceChildren();
-      for (const w of workers) {
-        const li = document.createElement('li');
-        const trackPart = w.current_track ? ` — ${w.current_track}` : '';
-        const latPart = w.latency_label ? ` [${w.latency_label}]` : '';
-        li.textContent = `Worker #${w.worker_id}: ${w.status || 'idle'}${trackPart}${latPart} (${w.message || ''})`;
-        workerLiveLog.appendChild(li);
-      }
+    lastFailedTracks = Array.isArray(data.failed_tracks) ? data.failed_tracks : [];
+    renderFailedTracksTable(lastFailedTracks);
+
+    const workers = Array.isArray(data.workers) ? data.workers : [];
+    renderWorkerActivityLine(workers);
+    lastLiveLogs = Array.isArray(data.live_logs) ? data.live_logs : [];
+    renderLiveLog(lastLiveLogs, workers);
+  } catch (_) {}
+}
+
+function formatFailedTrackDetail(item) {
+  const track = item.title || item.query || item.url || 'Pista desconocida';
+  const stage = item.failed_stage || 'YT';
+  const err = item.error_detail || 'Sin detalle';
+  const cmd = item.ytdlp_command || '';
+  return [
+    `Pista: ${track}`,
+    `Etapa fallida: ${stage}`,
+    `Error exacto de yt-dlp: ${err}`,
+    cmd ? `Comando: ${cmd}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+async function copyTextSafe(text, btn) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    }
+    if (btn) {
+      const orig = btn.textContent;
+      btn.textContent = '¡Copiado!';
+      setTimeout(() => { btn.textContent = orig; }, 1400);
     }
   } catch (_) {}
+}
+
+async function retrySingleFailedTrack(item, btn) {
+  const url = String(item.url || '').trim();
+  const destVal = String(item.dest_dir || (destInput ? destInput.value.trim() : '')).trim();
+  const parsedFmt = parseFormatQuality();
+  const fmt = item.audio_format || parsedFmt.format || 'mp3';
+  if (btn) setButtonLoading(btn, true, 'Reintentando...');
+  try {
+    if (url && /^https?:\/\//i.test(url)) {
+      await submitDownloadJob({
+        url,
+        dest_dir: destVal,
+        format: fmt,
+        quality: parsedFmt.quality || '192',
+        skip_duplicates: false,
+      }, { monitor: true });
+    } else {
+      await fetch('/api/telemetry/retry-quarantine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+        body: JSON.stringify({ dest_dir: destVal, format: fmt, quality: parsedFmt.quality || '192' }),
+      });
+    }
+    await loadTelemetry();
+  } finally {
+    if (btn) setButtonLoading(btn, false);
+  }
+}
+
+function renderFailedTracksTable(items) {
+  if (!failedTracksBody) return;
+  failedTracksBody.replaceChildren();
+  if (!Array.isArray(items) || items.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 4;
+    td.className = 'sub';
+    td.textContent = 'Sin pistas fallidas registradas';
+    tr.appendChild(td);
+    failedTracksBody.appendChild(tr);
+    return;
+  }
+  for (const item of items) {
+    const tr = document.createElement('tr');
+    const tdTrack = document.createElement('td');
+    tdTrack.textContent = String(item.title || item.query || item.url || 'Pista desconocida');
+    const tdStage = document.createElement('td');
+    const stageBadge = document.createElement('span');
+    stageBadge.className = 'badge badge-stage';
+    stageBadge.textContent = String(item.failed_stage || 'YT');
+    tdStage.appendChild(stageBadge);
+    const tdErr = document.createElement('td');
+    tdErr.className = 'error-detail-cell';
+    tdErr.textContent = String(item.error_detail || '-');
+    const tdActions = document.createElement('td');
+    tdActions.className = 'error-actions-cell';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn-secondary btn-xs';
+    copyBtn.textContent = 'Copiar detalle';
+    copyBtn.addEventListener('click', () => copyTextSafe(formatFailedTrackDetail(item), copyBtn));
+    const retryTrackBtn = document.createElement('button');
+    retryTrackBtn.type = 'button';
+    retryTrackBtn.className = 'btn-secondary btn-xs';
+    retryTrackBtn.textContent = 'Reintentar pista';
+    retryTrackBtn.addEventListener('click', () => retrySingleFailedTrack(item, retryTrackBtn));
+    tdActions.append(copyBtn, retryTrackBtn);
+    tr.append(tdTrack, tdStage, tdErr, tdActions);
+    failedTracksBody.appendChild(tr);
+  }
+}
+
+function renderLiveLog(logs, workers) {
+  if (!workerLiveLog) return;
+  workerLiveLog.replaceChildren();
+  const entries = Array.isArray(logs) && logs.length > 0
+    ? logs
+    : (Array.isArray(workers) ? workers.map((w) => ({
+        ts: '',
+        level: w.latency_state === 'ERROR' ? 'error' : (w.latency_state === 'SLOW' || w.latency_state === 'RETRYING' ? 'warning' : 'info'),
+        stage: w.phase || '',
+        message: `Worker #${w.worker_id}: ${w.status || 'idle'}${w.current_track ? ` — ${w.current_track}` : ''}${w.latency_label ? ` [${w.latency_label}]` : ''} (${w.message || ''})`,
+      })) : []);
+  const filtered = entries.filter((entry) => {
+    if (activeLogFilter === 'error') return entry.level === 'error';
+    if (activeLogFilter === 'warning') return entry.level === 'warning';
+    return true;
+  });
+  if (filtered.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'sub';
+    li.textContent = 'Sin eventos registrados para este filtro.';
+    workerLiveLog.appendChild(li);
+    return;
+  }
+  for (const entry of filtered) {
+    const li = document.createElement('li');
+    li.className = `live-log-entry is-${entry.level || 'info'}`;
+    const prefix = [entry.ts ? `[${entry.ts}]` : '', entry.stage ? `[${entry.stage}]` : ''].filter(Boolean).join(' ');
+    li.textContent = prefix ? `${prefix} ${entry.message}` : String(entry.message || '');
+    workerLiveLog.appendChild(li);
+  }
+}
+
+if (copyAllErrorsBtn) {
+  copyAllErrorsBtn.addEventListener('click', () => {
+    if (!lastFailedTracks || lastFailedTracks.length === 0) return;
+    const text = lastFailedTracks.map(formatFailedTrackDetail).join('\n\n---\n\n');
+    copyTextSafe(text, copyAllErrorsBtn);
+  });
+}
+
+if (liveLogFilters) {
+  liveLogFilters.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-log-filter]');
+    if (!btn) return;
+    activeLogFilter = btn.dataset.logFilter || 'all';
+    for (const b of liveLogFilters.querySelectorAll('button[data-log-filter]')) {
+      b.classList.toggle('is-active', b === btn);
+    }
+    const workers = (lastTelemetryData && Array.isArray(lastTelemetryData.workers)) ? lastTelemetryData.workers : [];
+    renderLiveLog(lastLiveLogs, workers);
+  });
+}
+
+if (copyLiveLogBtn) {
+  copyLiveLogBtn.addEventListener('click', () => {
+    if (!workerLiveLog) return;
+    const lines = Array.from(workerLiveLog.querySelectorAll('li')).map((li) => li.textContent || '');
+    copyTextSafe(lines.join('\n'), copyLiveLogBtn);
+  });
 }
 
 async function loadDiagnostics() {

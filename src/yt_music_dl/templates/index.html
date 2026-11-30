@@ -76,7 +76,10 @@
     </div>
 
     <nav class="view-tabs" aria-label="Secciones principales">
-      <button id="tab-downloader" type="button" class="view-tab is-active" aria-selected="true">Descargas</button>
+      <button id="tab-downloader" type="button" class="view-tab is-active" aria-selected="true">
+        <span>Descargas</span>
+        <span id="active-downloads-badge" class="badge" hidden>0</span>
+      </button>
       <button id="tab-library" type="button" class="view-tab" aria-selected="false">
         <span>Biblioteca</span>
         <span id="library-count-badge" class="badge">0</span>
@@ -402,8 +405,38 @@
         </div>
       </div>
 
-      <details id="worker-live-log-details" class="worker-live-log-details">
-        <summary>Log en vivo de workers</summary>
+      <div class="telemetry-panel error-inspector-panel">
+        <div class="panel-header-row">
+          <h3>Inspector de errores (últimas 50 pistas fallidas)</h3>
+          <button id="copy-all-errors-btn" type="button" class="btn-secondary btn-xs">Copiar todos los errores</button>
+        </div>
+        <div class="telemetry-table-wrap">
+          <table class="telemetry-table">
+            <thead>
+              <tr>
+                <th>Pista / Query</th>
+                <th>Etapa fallida</th>
+                <th>Error exacto de yt-dlp</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="failed-tracks-body">
+              <tr><td colspan="4" class="sub">Sin pistas fallidas registradas</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <details id="worker-live-log-details" class="worker-live-log-details" open>
+        <summary>Live Log — Consola de eventos en vivo</summary>
+        <div class="live-log-toolbar">
+          <div id="live-log-filters" class="live-queue-filters" role="tablist" aria-label="Filtros de Live Log">
+            <button type="button" class="queue-filter-btn is-active" data-log-filter="all">Todos</button>
+            <button type="button" class="queue-filter-btn" data-log-filter="error">Errores</button>
+            <button type="button" class="queue-filter-btn" data-log-filter="warning">Advertencias</button>
+          </div>
+          <button id="copy-live-log-btn" type="button" class="btn-secondary btn-xs">Copiar log</button>
+        </div>
         <ul id="worker-live-log" class="worker-live-log"></ul>
       </details>
     </section>

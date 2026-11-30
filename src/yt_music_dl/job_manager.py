@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import replace
 from pathlib import Path
 import queue
 import threading
 import time
-from typing import Any, cast
+from typing import Any, Callable, cast
 import uuid
 
 from yt_music_dl.adapters.ytdlp_adapter import (
@@ -44,6 +45,38 @@ def _is_youtube_block_error(err_str: str, category: str = "") -> bool:
         or "not a bot" in lower
         or "sign in to confirm" in lower
     )
+
+
+def _infer_failed_stage_and_cmd(
+    err_str: str,
+    category: str = "",
+    request: DownloadRequest | None = None,
+    track_ref: str = "",
+) -> tuple[str, str]:
+    """Infer the pipeline stage where a track failed and reconstruct the yt-dlp command."""
+    lower = (err_str or "").lower()
+    if category == "FFMPEG_ERROR" or "ffmpeg" in lower or "ffprobe" in lower:
+        stage = "FFmpeg"
+    elif "soundcloud" in lower or "scsearch" in lower:
+        stage = "SoundCloud"
+    elif (
+        "cookie" in lower
+        or (request is not None and (request.use_brave_cookies or bool(request.cookies_file)))
+    ):
+        stage = "YT+Cookies"
+    else:
+        stage = "YT"
+
+    target = track_ref or (request.url if request is not None else "")
+    fmt = request.audio_format if request is not None else "mp3"
+    cookies_flag = ""
+    if request is not None:
+        if request.cookies_file:
+            cookies_flag = f' --cookies "{request.cookies_file}"'
+        elif request.use_brave_cookies:
+            cookies_flag = " --cookies-from-browser brave"
+    cmd = f'yt-dlp -f "bestaudio/best" -x --audio-format {fmt}{cookies_flag} "{target}"'
+    return stage, cmd
 
 
 class CircuitBreaker:
@@ -159,6 +192,9 @@ class JobManager:
         self._shutdown_called = False
         self._shutdown_event = threading.Event()
         self._circuit_breaker = CircuitBreaker(max_workers=self._max_workers)
+        self._live_logs: deque[dict[str, Any]] = deque(maxlen=200)
+        self._failed_history: deque[dict[str, Any]] = deque(maxlen=50)
+        self._last_worker_log_sig: dict[int, str] = {}
         self._worker_states: dict[int, dict[str, Any]] = {
             idx: {
                 "worker_id": idx + 1,
@@ -353,6 +389,7 @@ class JobManager:
 
         avg_ms = float(summary.get("avg_track_ms") or 0.0)
         pending_count = int(summary.get("pending_count") or 0)
+        active_downloads = len(active_workers)
         eff_conc = max(1, int(cb.get("effective_concurrency") or 1))
         eta_seconds = (
             round((pending_count * (avg_ms / 1000.0)) / eff_conc, 1)
@@ -360,11 +397,17 @@ class JobManager:
             else 0.0
         )
 
-        return {
+        with self._lock:
+            live_logs = list(self._live_logs)
+            mem_failed = list(self._failed_history)
+
+        result = {
             **summary,
+            "active_downloads": active_downloads,
             "eta_seconds": eta_seconds,
             "circuit_breaker": cb,
             "workers": workers,
+            "live_logs": live_logs,
             "engine_health": {
                 "state": health_state,
                 "label": health_label,
@@ -373,6 +416,71 @@ class JobManager:
                 "eta_seconds": eta_seconds,
             },
         }
+        if "failed_tracks" not in result:
+            result["failed_tracks"] = list(reversed(mem_failed))
+        return result
+
+    def _append_live_log(
+        self,
+        level: str,
+        message: str,
+        *,
+        worker_id: int | None = None,
+        stage: str = "",
+        track: str = "",
+        job_id: str = "",
+    ) -> None:
+        """Append a structured entry to the bounded 200-line live log buffer."""
+        clean_msg = (message or "").strip()
+        if not clean_msg:
+            return
+        entry = {
+            "ts": time.strftime("%H:%M:%S"),
+            "timestamp": time.time(),
+            "level": level if level in {"info", "warning", "error"} else "info",
+            "worker_id": worker_id,
+            "stage": stage,
+            "track": track,
+            "job_id": job_id,
+            "message": clean_msg,
+        }
+        with self._lock:
+            self._live_logs.append(entry)
+
+    def _record_failed_track(
+        self,
+        *,
+        job_id: str,
+        title: str,
+        url: str,
+        audio_format: str,
+        dest_dir: str,
+        error_category: str,
+        failed_stage: str,
+        error_detail: str,
+        ytdlp_command: str,
+        track_index: int = 0,
+        video_id: str = "",
+    ) -> None:
+        """Record a failed track in the bounded 50-item in-memory history."""
+        entry = {
+            "job_id": job_id,
+            "track_index": track_index,
+            "video_id": video_id,
+            "title": title or url or video_id or "Pista desconocida",
+            "query": title or url or "",
+            "url": url,
+            "dest_dir": dest_dir,
+            "audio_format": audio_format,
+            "status": "QUARANTINE",
+            "error_category": error_category,
+            "failed_stage": failed_stage,
+            "error_detail": error_detail,
+            "ytdlp_command": ytdlp_command,
+            "updated_at": time.time(),
+        }
+        with self._lock:
+            self._failed_history.append(entry)
 
     def set_max_workers(self, max_workers: int) -> int:
         """Dynamically adjust the active worker concurrency (1 to 6)."""
@@ -740,6 +848,31 @@ class JobManager:
                 last_heartbeat_at=normalized.last_heartbeat_at,
                 message=normalized.message,
             )
+            phase_str = str(normalized.phase or normalized.status or "")
+            msg_str = str(normalized.message or "").strip()
+            track_str = str(normalized.current_track or "").strip()
+            sig = f"{phase_str}|{track_str}|{msg_str}"
+            if msg_str and self._last_worker_log_sig.get(worker_idx) != sig:
+                self._last_worker_log_sig[worker_idx] = sig
+                lower_msg = f"{phase_str} {msg_str}".lower()
+                log_stage = "YT"
+                if "ffmpeg" in lower_msg or "postprocess" in lower_msg or "recodif" in lower_msg or "convirtiendo" in lower_msg:
+                    log_stage = "FFmpeg"
+                elif "soundcloud" in lower_msg or "scsearch" in lower_msg:
+                    log_stage = "SoundCloud"
+                elif "cookie" in lower_msg:
+                    log_stage = "YT+Cookies"
+                log_level = "warning" if normalized.latency_state in {"SLOW", "RETRYING", "STALLED"} else "info"
+                if normalized.status == "failed" or normalized.error:
+                    log_level = "error"
+                self._append_live_log(
+                    log_level,
+                    f"[Worker #{worker_idx + 1}] {track_str + ' — ' if track_str else ''}{msg_str}",
+                    worker_id=worker_idx + 1,
+                    stage=log_stage,
+                    track=track_str,
+                    job_id=job_id,
+                )
             with self._lock:
                 current = self._jobs.get(job_id)
                 if current is None or current.status in TERMINAL_STATUSES:
@@ -786,6 +919,9 @@ class JobManager:
                     raise CancelledDownloadError("Cancelled during download") from exc
                 err_str = str(exc) or exc.__class__.__name__
                 category = classify_error(err_str)
+                failed_stage, ytdlp_cmd = _infer_failed_stage_and_cmd(
+                    err_str, category, job.request, job.request.url
+                )
                 if _is_youtube_block_error(err_str, category):
                     self._circuit_breaker.record_throttle()
 
@@ -795,9 +931,19 @@ class JobManager:
                     attempts=attempt,
                     error_category=category,
                     error_detail=err_str[:500],
+                    failed_stage=failed_stage,
+                    ytdlp_command=ytdlp_cmd,
                     latency_state=lat_state,
                 )
                 if attempt < max_attempts and not cancel_ev.is_set():
+                    self._append_live_log(
+                        "warning",
+                        f"[Worker #{worker_idx + 1}] Reintento {attempt}/{max_attempts} ({failed_stage}): {err_str}",
+                        worker_id=worker_idx + 1,
+                        stage=failed_stage,
+                        track=job.request.url,
+                        job_id=job_id,
+                    )
                     retry_lat_state = "STALLED" if category == "STALLED_HEARTBEAT" else "RETRYING"
                     self._set_worker_state(
                         worker_idx,
@@ -822,12 +968,33 @@ class JobManager:
                     )
                     time.sleep(0.02)
                     continue
+                self._append_live_log(
+                    "error",
+                    f"[Worker #{worker_idx + 1}] Fallo definitivo ({failed_stage}): {err_str}",
+                    worker_id=worker_idx + 1,
+                    stage=failed_stage,
+                    track=job.request.url,
+                    job_id=job_id,
+                )
+                self._record_failed_track(
+                    job_id=job_id,
+                    title=job.request.url,
+                    url=job.request.url,
+                    audio_format=job.request.audio_format,
+                    dest_dir=str(job.request.dest_dir),
+                    error_category=category,
+                    failed_stage=failed_stage,
+                    error_detail=err_str[:500],
+                    ytdlp_command=ytdlp_cmd,
+                )
                 self._update_queue_item(
                     job_id,
                     status="QUARANTINE",
                     attempts=attempt,
                     error_category=category,
                     error_detail=err_str[:500],
+                    failed_stage=failed_stage,
+                    ytdlp_command=ytdlp_cmd,
                     latency_state="ERROR",
                 )
                 raise
@@ -872,16 +1039,46 @@ class JobManager:
                 total_ms=0.0,
                 latency_state="HEALTHY",
             )
+        with self._lock:
+            job_obj = self._jobs.get(job_id)
+            req_obj = job_obj.request if job_obj is not None else None
         for failed_item in manifest.failed:
             f_id = str(failed_item.get("id") or "")
+            f_title = str(failed_item.get("title") or f_id or "Pista fallida")
+            f_url = str(failed_item.get("url") or (f"https://www.youtube.com/watch?v={f_id}" if f_id else ""))
             f_reason = str(failed_item.get("reason") or "Track failed")
+            f_cat = classify_error(f_reason)
+            f_stage, f_cmd = _infer_failed_stage_and_cmd(
+                f_reason, f_cat, req_obj, f_url or f_title
+            )
+            self._append_live_log(
+                "error",
+                f"Pista en cuarentena ({f_stage}): {f_title} — {f_reason}",
+                stage=f_stage,
+                track=f_title,
+                job_id=job_id,
+            )
+            self._record_failed_track(
+                job_id=job_id,
+                title=f_title,
+                url=f_url,
+                audio_format=req_obj.audio_format if req_obj is not None else "mp3",
+                dest_dir=str(req_obj.dest_dir) if req_obj is not None else "",
+                error_category=f_cat,
+                failed_stage=f_stage,
+                error_detail=f_reason[:500],
+                ytdlp_command=f_cmd,
+                video_id=f_id,
+            )
             if f_id:
                 self._update_queue_item(
                     job_id,
                     video_id=f_id,
                     status="QUARANTINE",
-                    error_category=classify_error(f_reason),
+                    error_category=f_cat,
                     error_detail=f_reason[:500],
+                    failed_stage=f_stage,
+                    ytdlp_command=f_cmd,
                     latency_state="ERROR",
                 )
 
