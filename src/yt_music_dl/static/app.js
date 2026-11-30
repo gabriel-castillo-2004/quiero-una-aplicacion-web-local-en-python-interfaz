@@ -2122,6 +2122,8 @@ if (libraryQueueToggleBtn) {
 function renderLibraryQueue(queueItems) {
   if (!libraryQueueSection || !libraryQueueList) return;
   const active = queueItems.filter((item) => item && item.status !== 'COMPLETED');
+  const pending = active.filter((item) => String(item.status || '').toUpperCase() !== 'QUARANTINE');
+  const quarantined = active.filter((item) => String(item.status || '').toUpperCase() === 'QUARANTINE');
   libraryQueueList.replaceChildren();
   if (active.length === 0) {
     libraryQueueSection.hidden = true;
@@ -2129,9 +2131,17 @@ function renderLibraryQueue(queueItems) {
   }
   libraryQueueSection.hidden = false;
   if (libraryQueueSummary) {
-    const count = active.length;
-    libraryQueueSummary.textContent =
-      count === 1 ? '1 pista pendiente en cola' : `${count} pistas pendientes en cola`;
+    const pendingCount = pending.length;
+    const quarantineCount = quarantined.length;
+    const parts = [
+      pendingCount === 1 ? '1 pista pendiente en cola' : `${pendingCount} pistas pendientes en cola`,
+    ];
+    if (quarantineCount > 0) {
+      parts.push(
+        quarantineCount === 1 ? '1 pista en cuarentena' : `${quarantineCount} pistas en cuarentena`,
+      );
+    }
+    libraryQueueSummary.textContent = parts.join(' · ');
   }
   libraryQueueList.hidden = !libraryQueueExpanded;
   if (libraryQueueToggleBtn) {

@@ -175,7 +175,7 @@ def test_ffmpeg_concurrency_constant_is_2_and_limits_conversion_pool(
 
 
 def test_network_workers_configurable_1_to_6_default_3(tmp_path: Path) -> None:
-    """UI and /api/telemetry/workers support 1..6 workers with default 3."""
+    """UI and /api/telemetry/workers support 1..6 workers with default 2."""
     db_path = tmp_path / "yt_music_dl.db"
     persistence = SqlitePersistenceAdapter(db_path)
     fs = LocalFileSystemAdapter()
@@ -205,7 +205,7 @@ def test_network_workers_configurable_1_to_6_default_3(tmp_path: Path) -> None:
             s for s in parser.selects if s["options"] == ["1", "2", "3", "4", "5", "6"]
         ]
         assert worker_selects, "Worker selector must offer options 1 through 6"
-        assert "3" in worker_selects[0]["selected"]
+        assert "2" in worker_selects[0]["selected"]
 
         for count in (1, 2, 3, 4, 5, 6):
             res = client.post(
@@ -523,7 +523,7 @@ def test_fast_path_falls_back_to_ytsearch5_and_scsearch3_only_on_failure(
             urls_tried.append(url)
             if url.startswith(("ytsearch1:", "ytsearch5:")):
                 raise RuntimeError("Video unavailable")
-            if url.startswith("scsearch3:"):
+            if url.startswith("scsearch5:"):
                 return {
                     "_type": "playlist",
                     "entries": [{"id": "sc_fb_1", "title": "Clocks"}],
@@ -552,6 +552,6 @@ def test_fast_path_falls_back_to_ytsearch5_and_scsearch3_only_on_failure(
 
     assert urls_tried[0].startswith("ytsearch1:")
     assert any(u.startswith("ytsearch5:") for u in urls_tried[1:])
-    assert any(u.startswith("scsearch3:") for u in urls_tried[1:])
+    assert any(u.startswith("scsearch5:") for u in urls_tried[1:])
     assert manifest.downloaded == ("Clocks",)
     assert manifest.failed == ()
