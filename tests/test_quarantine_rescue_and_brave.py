@@ -117,7 +117,7 @@ def test_ytsearch1_fallback_rescues_unavailable_playlist_track(tmp_path: Path) -
 
         def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
             recorded_calls.append((url, dict(opts)))
-            if url.startswith("ytsearch1:"):
+            if url.startswith("ytsearch5:"):
                 return {
                     "_type": "playlist",
                     "entries": [
@@ -176,10 +176,10 @@ def test_ytsearch1_fallback_rescues_unavailable_playlist_track(tmp_path: Path) -
         lambda: False,
     )
 
-    search_calls = [(u, o) for u, o in recorded_calls if u.startswith("ytsearch1:")]
+    search_calls = [(u, o) for u, o in recorded_calls if u.startswith("ytsearch5:")]
     assert len(search_calls) == 1
     search_url, search_opts = search_calls[0]
-    assert "Queen - Bohemian Rhapsody audio" in search_url
+    assert "Queen - Bohemian Rhapsody" in search_url
     assert search_opts.get("noplaylist") is True
     assert "Rock Classics" in str(search_opts.get("outtmpl", ""))
     pp_keys = [pp["key"] for pp in search_opts.get("postprocessors", [])]
@@ -198,7 +198,7 @@ def test_ytsearch1_fallback_still_quarantines_when_search_also_fails(tmp_path: P
         mock_ydl.__exit__.return_value = False
 
         def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
-            if url.startswith("ytsearch1:"):
+            if url.startswith("ytsearch5:"):
                 return {"_type": "playlist", "entries": []}
             logger = opts["logger"]
             logger.error("[youtube] vid2abcdefg: Video unavailable")
@@ -309,7 +309,7 @@ def test_playlist_uses_flat_playlist_and_ytsearch1_without_direct_music_url_or_c
                         },
                     ],
                 }
-            if url.startswith("ytsearch1:"):
+            if url.startswith("ytsearch5:"):
                 return {
                     "_type": "playlist",
                     "entries": [{"id": "yt_found", "title": url}],
@@ -342,9 +342,9 @@ def test_playlist_uses_flat_playlist_and_ytsearch1_without_direct_music_url_or_c
 
     download_calls = [(u, o) for u, dl, o in recorded_calls if dl]
     assert len(download_calls) == 2
-    assert all(u.startswith("ytsearch1:") for u, _ in download_calls)
-    assert any("Kavinsky - Nightcall audio" in u for u, _ in download_calls)
-    assert any("HOME - Resonance audio" in u for u, _ in download_calls)
+    assert all(u.startswith("ytsearch5:") for u, _ in download_calls)
+    assert any("Kavinsky - Nightcall" in u for u, _ in download_calls)
+    assert any("HOME - Resonance" in u for u, _ in download_calls)
     assert all(
         "music.youtube.com/watch" not in u for u, _ in download_calls
     )
@@ -488,9 +488,9 @@ def test_scsearch1_fallback_rescues_track_on_bot_unavailable_or_network_block(
                         }
                     ],
                 }
-            if url.startswith("ytsearch1:"):
+            if url.startswith("ytsearch5:"):
                 raise RuntimeError(yt_error_msg)
-            if url.startswith("scsearch1:"):
+            if url.startswith("scsearch3:"):
                 return {
                     "_type": "playlist",
                     "entries": [
@@ -523,12 +523,12 @@ def test_scsearch1_fallback_rescues_track_on_bot_unavailable_or_network_block(
         lambda: False,
     )
 
-    yt_calls = [u for u, _ in recorded_urls if u.startswith("ytsearch1:")]
-    sc_calls = [(u, o) for u, o in recorded_urls if u.startswith("scsearch1:")]
+    yt_calls = [u for u, _ in recorded_urls if u.startswith("ytsearch5:")]
+    sc_calls = [(u, o) for u, o in recorded_urls if u.startswith("scsearch3:")]
     assert len(yt_calls) >= 1
-    assert "Daft Punk - Digital Love audio" in yt_calls[0]
+    assert "Daft Punk - Digital Love" in yt_calls[0]
     assert len(sc_calls) == 1
-    assert sc_calls[0][0] == "scsearch1:Daft Punk - Digital Love"
+    assert sc_calls[0][0] == "scsearch3:Daft Punk - Digital Love"
     assert "cookiefile" not in sc_calls[0][1]
     assert "cookiesfrombrowser" not in sc_calls[0][1]
 
@@ -560,9 +560,9 @@ def test_scsearch1_fallback_marks_failed_when_soundcloud_also_fails(tmp_path: Pa
                         }
                     ],
                 }
-            if url.startswith("ytsearch1:"):
+            if url.startswith("ytsearch5:"):
                 raise RuntimeError("Video unavailable")
-            if url.startswith("scsearch1:"):
+            if url.startswith("scsearch3:"):
                 return {"_type": "playlist", "entries": []}
             return {}
 
@@ -586,8 +586,8 @@ def test_scsearch1_fallback_marks_failed_when_soundcloud_also_fails(tmp_path: Pa
         lambda: False,
     )
 
-    assert any(u.startswith("ytsearch1:") for u in recorded_urls)
-    assert any(u == "scsearch1:Unknown - Lost Track" for u in recorded_urls)
+    assert any(u.startswith("ytsearch5:") for u in recorded_urls)
+    assert any(u == "scsearch3:Unknown - Lost Track" for u in recorded_urls)
     assert len(manifest.failed) == 1
     assert manifest.tracks[0].status == "failed"
 

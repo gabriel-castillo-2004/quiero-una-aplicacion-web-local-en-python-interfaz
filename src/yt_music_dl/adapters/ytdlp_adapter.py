@@ -23,6 +23,20 @@ from yt_music_dl.models import (
 )
 from yt_music_dl.validation import clean_track_title, normalize_youtube_url
 
+try:
+    from yt_dlp.utils import match_filter_func as _ytdlp_match_filter_func
+except Exception:  # pragma: no cover
+    _ytdlp_match_filter_func = None
+
+_YT_SEARCH_MATCH_FILTER_EXPR = "!is_live & duration > 45 & duration < 900"
+
+
+def _build_yt_search_match_filter() -> Any:
+    """Build yt-dlp match_filter skipping live streams and out-of-range durations."""
+    if _ytdlp_match_filter_func is not None:
+        return _ytdlp_match_filter_func(_YT_SEARCH_MATCH_FILTER_EXPR)
+    return _YT_SEARCH_MATCH_FILTER_EXPR
+
 
 class CancelledDownloadError(Exception):
     """Raised from progress_hooks when a job is cooperatively cancelled."""
@@ -1022,6 +1036,10 @@ class YtDlpAdapter:
     ) -> tuple[dict[str, Any] | None, str | None]:
         attempt_opts = dict(track_opts)
         attempt_opts["extractor_args"] = {"youtube": {"player_client": client_list}}
+        attempt_opts["ignoreerrors"] = True
+        attempt_opts["playlistend"] = 1
+        attempt_opts["max_downloads"] = 1
+        attempt_opts["match_filter"] = _build_yt_search_match_filter()
         attempt = 0
         while True:
             if is_cancelled():
@@ -1031,7 +1049,7 @@ class YtDlpAdapter:
                 with self._ydl_factory(dict(attempt_opts)) as ydl:
                     yt_info = ydl.extract_info(yt_url, download=True)
                 entry = self._extract_first_search_entry(yt_info, playlist_id)
-                if entry is not None and not capture_logger.has_bot_or_403_error():
+                if entry is not None:
                     return entry, None
                 reason = (
                     capture_logger.get_error(track_id)
@@ -1066,8 +1084,15 @@ class YtDlpAdapter:
         capture_logger: _YtdlpCaptureLogger,
     ) -> dict[str, Any] | None:
         capture_logger.reset()
+        sc_opts = {
+            k: v
+            for k, v in track_opts.items()
+            if k not in {"playlistend", "playlist_end", "match_filter"}
+        }
+        sc_opts["ignoreerrors"] = True
+        sc_opts["max_downloads"] = 1
         try:
-            with self._ydl_factory(dict(track_opts)) as ydl:
+            with self._ydl_factory(sc_opts) as ydl:
                 sc_info = ydl.extract_info(sc_url, download=True)
             return self._extract_first_search_entry(sc_info, playlist_id)
         except (CancelledDownloadError, StalledDownloadError):
@@ -1090,11 +1115,11 @@ class YtDlpAdapter:
         capture_logger: _YtdlpCaptureLogger,
         is_cancelled: Callable[[], bool],
     ) -> tuple[dict[str, Any] | None, str | None]:
-        """Download a single track via ytsearch1: with tv,web and scsearch1: fallbacks."""
+        """Download a single track via ytsearch5: with tv,web and scsearch3: fallbacks."""
         clean_artist = artist.strip()
         search_title = _clean_search_title(title) or title.strip()
         yt_query = f"{clean_artist} - {search_title} audio" if clean_artist else f"{search_title} audio"
-        yt_url = f"ytsearch1:{yt_query}"
+        yt_url = f"ytsearch5:{yt_query}"
         track_opts = self._build_search_track_options(
             orig_index=orig_index,
             playlist_folder=playlist_folder,
@@ -1126,7 +1151,7 @@ class YtDlpAdapter:
 
         sc_query = f"{clean_artist} - {search_title}" if clean_artist else search_title
         sc_entry = self._try_soundcloud_search(
-            sc_url=f"scsearch1:{sc_query}",
+            sc_url=f"scsearch3:{sc_query}",
             track_opts=track_opts,
             playlist_id=playlist_id,
             capture_logger=capture_logger,
@@ -1680,13 +1705,13 @@ class YtDlpAdapter:
         staging_dir: Path,
         base_opts: dict[str, Any],
     ) -> dict[str, Any] | None:
-        """Attempt to rescue an UNAVAILABLE_VIDEO track via standard YouTube ytsearch1:."""
+        """Attempt to rescue an UNAVAILABLE_VIDEO track via standard YouTube ytsearch5:."""
         artist = str(
             meta.get("artist") or meta.get("uploader") or meta.get("channel") or ""
         ).strip()
         search_title = _clean_search_title(real_title) or real_title.strip()
         query = f"{artist} - {search_title} audio" if artist else f"{search_title} audio"
-        search_url = f"ytsearch1:{query}"
+        search_url = f"ytsearch5:{query}"
 
         search_opts = {
             k: v
@@ -1694,7 +1719,10 @@ class YtDlpAdapter:
             if k not in {"playlist_items", "ignoreerrors"}
         }
         search_opts["noplaylist"] = True
-        search_opts["ignoreerrors"] = False
+        search_opts["ignoreerrors"] = True
+        search_opts["playlistend"] = 1
+        search_opts["max_downloads"] = 1
+        search_opts["match_filter"] = _build_yt_search_match_filter()
         search_opts["outtmpl"] = str(
             staging_dir / playlist_folder / f"{orig_index:02d} - %(title)s.%(ext)s"
         )

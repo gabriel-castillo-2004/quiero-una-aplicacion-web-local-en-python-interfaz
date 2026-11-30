@@ -237,9 +237,9 @@ def test_ytdlp_adapter_falls_back_to_scsearch1_on_403_and_recovers(
                         {"id": "vid2", "title": "Song 2", "artist": "Artist 2"},
                     ],
                 }
-            if url.startswith("ytsearch1:") and "Song 2" in url:
+            if url.startswith("ytsearch5:") and "Song 2" in url:
                 raise RuntimeError("HTTP Error 403: Forbidden")
-            if url.startswith("scsearch1:") and "Song 2" in url:
+            if url.startswith("scsearch3:") and "Song 2" in url:
                 return {"_type": "playlist", "entries": [{"id": "sc_vid2", "title": "Song 2"}]}
             return {"_type": "playlist", "entries": [{"id": "yt_vid1", "title": "Song 1"}]}
 
@@ -266,8 +266,8 @@ def test_ytdlp_adapter_falls_back_to_scsearch1_on_403_and_recovers(
         lambda: False,
     )
 
-    yt_calls = [(u, o) for u, o in calls if u.startswith("ytsearch1:")]
-    sc_calls = [(u, o) for u, o in calls if u.startswith("scsearch1:")]
+    yt_calls = [(u, o) for u, o in calls if u.startswith("ytsearch5:")]
+    sc_calls = [(u, o) for u, o in calls if u.startswith("scsearch3:")]
     assert len(yt_calls) >= 2
     assert all(
         o.get("extractor_args") == {"youtube": {"player_client": ["android_vr", "ios"]}}
@@ -301,9 +301,9 @@ def test_ytdlp_adapter_captures_bot_error_reason_when_fallback_also_fails(
                         {"id": "vid2", "title": "Song 2", "artist": "Artist 2"},
                     ],
                 }
-            if url.startswith("ytsearch1:") and "Song 2" in url:
+            if url.startswith("ytsearch5:") and "Song 2" in url:
                 raise RuntimeError("Sign in to confirm you're not a bot")
-            if url.startswith("scsearch1:") and "Song 2" in url:
+            if url.startswith("scsearch3:") and "Song 2" in url:
                 return {"_type": "playlist", "entries": []}
             return {"_type": "playlist", "entries": [{"id": "yt_vid1", "title": "Song 1"}]}
 
@@ -330,8 +330,8 @@ def test_ytdlp_adapter_captures_bot_error_reason_when_fallback_also_fails(
         lambda: False,
     )
 
-    assert any(u.startswith("ytsearch1:") and "Song 2" in u for u in calls)
-    assert any(u.startswith("scsearch1:") and "Song 2" in u for u in calls)
+    assert any(u.startswith("ytsearch5:") and "Song 2" in u for u in calls)
+    assert any(u.startswith("scsearch3:") and "Song 2" in u for u in calls)
     assert len(manifest.failed) == 1
     assert manifest.failed[0]["title"] == "Song 2"
     assert "Sign in to confirm you're not a bot" in manifest.failed[0]["reason"]
