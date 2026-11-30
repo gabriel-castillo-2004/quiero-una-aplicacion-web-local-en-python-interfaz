@@ -52,7 +52,11 @@ const processingEngineEl = document.getElementById('processing-engine');
 const progressBar = document.getElementById('progress-bar');
 const progressPercent = document.getElementById('progress-percent');
 const progressMsg = document.getElementById('progress-message');
+const workerActivityLine = document.getElementById('worker-activity-line');
 const queuedPlaylistsList = document.getElementById('queued-playlists-list');
+const liveQueueToolbar = document.getElementById('live-queue-toolbar');
+const liveQueueFilters = document.getElementById('live-queue-filters');
+const retryFailedTracksBtn = document.getElementById('retry-failed-tracks-btn');
 const liveTrackQueue = document.getElementById('live-track-queue');
 const summaryEl = document.getElementById('summary');
 const retryBtn = document.getElementById('retry-btn');
@@ -93,6 +97,7 @@ const workerLiveLog = document.getElementById('worker-live-log');
 
 let historyDisplayLimit = 20;
 let queuedPlaylistsState = [];
+let activeQueueFilter = 'all';
 const libraryCard = document.getElementById('library-card');
 const libraryCountBadge = document.getElementById('library-count-badge');
 const libraryDirLabel = document.getElementById('library-dir-label');
@@ -869,10 +874,100 @@ if (selectNoneTracksBtn) {
   });
 }
 
+function getQueueTrackCategory(item) {
+  const st = String((item && item.status) || 'queued').toLowerCase();
+  if (st === 'active' || st === 'downloading' || st === 'postprocessing' || st === 'extracting') {
+    return 'active';
+  }
+  if (st === 'completed' || st === 'skipped') {
+    return 'completed';
+  }
+  if (st === 'failed' || st === 'error') {
+    return 'failed';
+  }
+  return 'queued';
+}
+
+function updateLiveQueueToolbar(counts) {
+  if (liveQueueToolbar) {
+    liveQueueToolbar.hidden = queueTracksState.length === 0;
+  }
+  if (liveQueueFilters) {
+    const labelMap = {
+      all: `Todas (${counts.all})`,
+      active: `Activas (${counts.active})`,
+      queued: `En cola (${counts.queued})`,
+      completed: `Completadas (${counts.completed})`,
+      failed: `Errores (${counts.failed})`,
+    };
+    const btns = liveQueueFilters.querySelectorAll('.queue-filter-btn');
+    for (const btn of btns) {
+      const key = btn.getAttribute('data-queue-filter') || 'all';
+      if (labelMap[key]) btn.textContent = labelMap[key];
+      btn.classList.toggle('is-active', key === activeQueueFilter);
+    }
+  }
+  if (retryFailedTracksBtn) {
+    retryFailedTracksBtn.hidden = counts.failed === 0;
+  }
+}
+
+function renderWorkerActivityLine(workers) {
+  if (!workerActivityLine) return;
+  const list = Array.isArray(workers) ? workers : [];
+  if (list.length === 0) {
+    workerActivityLine.textContent = '';
+    return;
+  }
+  const activeWorkers = list.filter((w) => w && w.status && w.status !== 'idle');
+  if (activeWorkers.length === 0) {
+    workerActivityLine.textContent = '';
+    return;
+  }
+  const parts = activeWorkers.map((w) => {
+    const wid = w.worker_id || 1;
+    const msg = String(w.message || '');
+    const msgLower = msg.toLowerCase();
+    const phase = String(w.phase || '').toLowerCase();
+    const status = String(w.status || '').toLowerCase();
+    let action = 'Descargando';
+    if (phase === 'extracting' || msgLower.includes('extrayendo')) {
+      action = 'Extrayendo enlace';
+    } else if (status === 'postprocessing' || phase === 'ffmpeg' || phase === 'postprocessing' || msgLower.includes('ffmpeg')) {
+      action = 'FFmpeg';
+    } else if (status === 'retrying') {
+      action = 'Reintentando';
+    }
+    const rawTrack = String(w.current_track || '').trim();
+    const shortTrack = rawTrack.length > 26 ? `${rawTrack.slice(0, 25)}…` : rawTrack;
+    const pctMatch = msg.match(/(\d{1,3})%/);
+    const pctPart = pctMatch ? ` (${pctMatch[1]}%)` : '';
+    const trackPart = shortTrack ? ` ${shortTrack}` : '';
+    return `Worker #${wid}: ${action}${trackPart}${pctPart}`;
+  });
+  workerActivityLine.textContent = parts.join(' · ');
+}
+
 function renderLiveTrackQueue() {
   if (!liveTrackQueue) return;
-  liveTrackQueue.replaceChildren();
+  const counts = {
+    all: queueTracksState.length,
+    active: 0,
+    queued: 0,
+    completed: 0,
+    failed: 0,
+  };
   for (const item of queueTracksState) {
+    counts[getQueueTrackCategory(item)] += 1;
+  }
+  updateLiveQueueToolbar(counts);
+
+  liveTrackQueue.replaceChildren();
+  const visibleItems = activeQueueFilter === 'all'
+    ? queueTracksState
+    : queueTracksState.filter((item) => getQueueTrackCategory(item) === activeQueueFilter);
+
+  for (const item of visibleItems) {
     const li = document.createElement('li');
     li.className = 'live-queue-item';
 
@@ -917,16 +1012,78 @@ function renderLiveTrackQueue() {
   }
 }
 
-function updateLiveQueueForProgress(currentTrackName) {
+if (liveQueueFilters) {
+  liveQueueFilters.addEventListener('click', (e) => {
+    const btn = e.target.closest('.queue-filter-btn');
+    if (!btn) return;
+    activeQueueFilter = btn.getAttribute('data-queue-filter') || 'all';
+    renderLiveTrackQueue();
+  });
+}
+
+if (retryFailedTracksBtn) {
+  retryFailedTracksBtn.addEventListener('click', async () => {
+    const failedItems = queueTracksState.filter((item) => item.status === 'failed');
+    if (failedItems.length === 0) return;
+    const basePayload = (currentJobMeta && currentJobMeta.requestPayload) || failedItems[0].retryPayload;
+    if (!basePayload) return;
+    const tracksToRetry = failedItems
+      .filter((item) => item.url)
+      .map((item, idx) => ({
+        index: item.index || idx + 1,
+        id: item.id || '',
+        title: item.rawTitle || item.title,
+        url: item.url,
+      }));
+    const retryPayload = tracksToRetry.length > 0
+      ? {
+          ...basePayload,
+          selected_tracks: undefined,
+          tracks: tracksToRetry,
+        }
+      : failedItems[0].retryPayload;
+    if (!retryPayload) return;
+    queueTracksState = queueTracksState.map((item) =>
+      item.status === 'failed'
+        ? { ...item, status: 'queued', label: 'En cola', badgeClass: '', reason: '' }
+        : item
+    );
+    activeQueueFilter = 'all';
+    renderLiveTrackQueue();
+    await submitDownloadJob(retryPayload);
+  });
+}
+
+function resolveGranularTrackState(snapshot) {
+  const status = String((snapshot && snapshot.status) || '').toLowerCase();
+  const phase = String((snapshot && snapshot.phase) || '').toLowerCase();
+  const msg = String((snapshot && snapshot.message) || '').toLowerCase();
+  const pct = Math.max(0, Math.min(100, Math.round(Number((snapshot && snapshot.progress) || 0))));
+
+  if (phase === 'extracting' || msg.includes('extrayendo') || msg.includes('resolviendo')) {
+    return { status: 'downloading', label: 'Extrayendo enlace', badgeClass: 'badge-accent' };
+  }
+  if (status === 'postprocessing' || phase === 'ffmpeg' || phase === 'postprocessing' || msg.includes('ffmpeg') || msg.includes('convirtiendo')) {
+    return { status: 'downloading', label: 'Convirtiendo FFmpeg', badgeClass: 'badge-accent' };
+  }
+  return {
+    status: 'downloading',
+    label: pct > 0 ? `Descargando (${pct}%)` : 'Descargando',
+    badgeClass: 'badge-accent',
+  };
+}
+
+function updateLiveQueueForProgress(currentTrackName, snapshot) {
   if (!currentTrackName || queueTracksState.length === 0) return;
+  const activeState = resolveGranularTrackState(snapshot);
   let found = false;
   queueTracksState = queueTracksState.map((item) => {
-    if (item.title === currentTrackName || currentTrackName.includes(item.rawTitle)) {
+    if (item.title === currentTrackName || (item.rawTitle && currentTrackName.includes(item.rawTitle))) {
       found = true;
-      return { ...item, status: 'downloading', label: 'Descargando', badgeClass: 'badge-accent' };
+      return { ...item, ...activeState };
     }
     if (!found && item.status === 'downloading') {
-      return { ...item, status: 'completed', label: 'Completada', badgeClass: 'completed' };
+      return { ...item, status: 'completed', label: 'Completado', badgeClass: 'completed' };
     }
     return item;
   });
@@ -956,22 +1113,24 @@ function finalizeLiveQueueFromManifest(manifest, retryBasePayload) {
     if (t.status === 'downloaded') {
       return {
         id: t.track_id || (prev && prev.id),
+        index: prev && prev.index,
         url: trackUrl,
         title: resolvedTitle,
         rawTitle: resolvedRawTitle,
         status: 'completed',
-        label: 'Completada',
+        label: 'Completado',
         badgeClass: 'completed',
       };
     }
     if (t.status === 'skipped') {
       return {
         id: t.track_id || (prev && prev.id),
+        index: prev && prev.index,
         url: trackUrl,
         title: resolvedTitle,
         rawTitle: resolvedRawTitle,
         status: 'skipped',
-        label: 'Ya descargada/omitida',
+        label: 'Omitido (ya existe)',
         badgeClass: '',
       };
     }
@@ -984,13 +1143,15 @@ function finalizeLiveQueueFromManifest(manifest, retryBasePayload) {
             tracks: [{ index: 1, id: t.track_id || (prev && prev.id), title: resolvedRawTitle, url: trackUrl }],
           }
         : retryBasePayload;
+    const shortReason = String(t.reason || 'Fallo en la descarga').trim().slice(0, 60);
     return {
       id: t.track_id || (prev && prev.id),
+      index: prev && prev.index,
       url: trackUrl,
       title: resolvedTitle,
       rawTitle: resolvedRawTitle,
       status: 'failed',
-      label: 'ERROR',
+      label: `Error: ${shortReason}`,
       badgeClass: 'failed',
       reason: t.reason || '',
       retryPayload: perTrackRetry,
@@ -1402,16 +1563,23 @@ function applySnapshot(data) {
   jobStatus.textContent = status;
   jobStatus.className = `badge ${status}`;
   if (trackLatencyBadge) {
+    const eh = lastTelemetryData && lastTelemetryData.engine_health;
     const latState = String(data.latency_state || 'HEALTHY').toUpperCase();
-    const latLabel =
-      data.latency_label ||
-      (latState === 'SLOW'
-        ? 'Lento / Throttling'
-        : latState === 'STALLED' || latState === 'ERROR'
-          ? 'Atascado · Reintentando'
-          : 'Normal');
+    let latLabel = data.latency_label || '';
+    if (!latLabel) {
+      if (latState === 'SLOW') {
+        latLabel = 'Lento / Throttling';
+      } else if (latState === 'STALLED' || latState === 'ERROR') {
+        latLabel = eh && eh.state !== 'STALLED' ? (eh.label || 'Normal') : 'Atascado · Reintentando';
+      } else {
+        latLabel = 'Normal';
+      }
+    }
     trackLatencyBadge.textContent = latLabel;
     trackLatencyBadge.className = `badge badge-latency is-${latState.toLowerCase()}`;
+  }
+  if (lastTelemetryData && Array.isArray(lastTelemetryData.workers)) {
+    renderWorkerActivityLine(lastTelemetryData.workers);
   }
   const pct = Math.max(0, Math.min(100, Math.round(Number(data.progress || 0))));
   animateProgressBar(pct);
@@ -1419,7 +1587,7 @@ function applySnapshot(data) {
   progressMsg.textContent = data.message || '';
   if (data.current_track) {
     trackTitle.textContent = data.current_track;
-    updateLiveQueueForProgress(data.current_track);
+    updateLiveQueueForProgress(data.current_track, data);
   }
   if (data.thumbnail_url) {
     setImageSource(trackThumb, data.thumbnail_url);
@@ -1461,10 +1629,11 @@ function applySnapshot(data) {
     } else if (status === 'failed') {
       summaryText = `Error: ${data.error || data.message || 'Fallo en la descarga'}`;
       if (queueTracksState.length > 0 && currentJobMeta) {
+        const shortErr = String(data.error || data.message || 'Fallo en la descarga').trim().slice(0, 60);
         queueTracksState = queueTracksState.map((item) => ({
           ...item,
           status: 'failed',
-          label: 'Error',
+          label: `Error: ${shortErr}`,
           badgeClass: 'failed',
           retryPayload: currentJobMeta.requestPayload,
         }));
@@ -1710,13 +1879,32 @@ async function submitDownloadJob(requestPayload, { monitor = true } = {}) {
     const totalTrackCount = Array.isArray(requestPayload.tracks) && requestPayload.tracks.length > 0
       ? requestPayload.tracks.length
       : (Array.isArray(requestPayload.selected_tracks) ? requestPayload.selected_tracks.length : 0);
-    queuedPlaylistsState.push({
-      jobId: data.job_id,
-      title: realTitle,
-      doneTracks: 0,
-      totalTracks: totalTrackCount,
-      status: data.status || 'pending',
-    });
+    const existingPlIdx = queuedPlaylistsState.findIndex(
+      (q) =>
+        q.jobId === data.job_id ||
+        (requestPayload.url && q.url === requestPayload.url) ||
+        (realTitle && realTitle !== 'Descarga en cola' && q.title === realTitle)
+    );
+    if (existingPlIdx >= 0) {
+      const prevPl = queuedPlaylistsState[existingPlIdx];
+      queuedPlaylistsState[existingPlIdx] = {
+        ...prevPl,
+        jobId: data.job_id,
+        url: requestPayload.url || prevPl.url || '',
+        title: realTitle,
+        totalTracks: totalTrackCount > 0 ? totalTrackCount : prevPl.totalTracks,
+        status: data.status || 'pending',
+      };
+    } else {
+      queuedPlaylistsState.push({
+        jobId: data.job_id,
+        url: requestPayload.url || '',
+        title: realTitle,
+        doneTracks: 0,
+        totalTracks: totalTrackCount,
+        status: data.status || 'pending',
+      });
+    }
     renderQueuedPlaylists();
 
     upsertHistory({
@@ -2291,6 +2479,7 @@ async function loadTelemetry() {
 
     if (workerLiveLog) {
       const workers = Array.isArray(data.workers) ? data.workers : [];
+      renderWorkerActivityLine(workers);
       workerLiveLog.replaceChildren();
       for (const w of workers) {
         const li = document.createElement('li');
