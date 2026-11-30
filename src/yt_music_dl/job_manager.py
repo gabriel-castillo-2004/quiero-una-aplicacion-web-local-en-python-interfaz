@@ -432,6 +432,53 @@ class JobManager:
                 self._store.delete_jobs_by_status(("failed", "cancelled"))
         return len(to_remove)
 
+    def clear_queue(self) -> dict[str, int]:
+        """Stop pending/retrying jobs, drain queue, and clear non-completed SQLite records."""
+        drained_count = 0
+        cancelled_count = 0
+        with self._lock:
+            while True:
+                try:
+                    queued_id = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if queued_id is None:
+                    self._queue.put(None)
+                    break
+                self._queue.task_done()
+                drained_count += 1
+
+            for jid, job in list(self._jobs.items()):
+                if job.status in TERMINAL_STATUSES:
+                    continue
+                cancel_ev = self._cancel_events.get(jid)
+                if cancel_ev is not None:
+                    cancel_ev.set()
+                if job.status == "pending":
+                    snap = ProgressSnapshot(
+                        job_id=jid,
+                        status="cancelled",
+                        progress=job.progress.progress if job.progress else 0.0,
+                        message="Cola vaciada por el usuario",
+                    )
+                    updated = job.transition("cancelled", progress=snap)
+                    self._jobs[jid] = updated
+                    self._event_bus.publish(jid, "cancelled", snap.to_dict())
+                cancelled_count += 1
+
+            self._circuit_breaker.record_success()
+
+        deleted_items = 0
+        if self._store is not None and hasattr(self._store, "clear_non_completed_queue"):
+            with self._store_lock:
+                deleted_items = int(self._store.clear_non_completed_queue())
+
+        return {
+            "cancelled_jobs": cancelled_count,
+            "drained_jobs": drained_count,
+            "deleted_items": deleted_items,
+        }
+
     def save_playlist_meta(
         self,
         *,
@@ -735,6 +782,8 @@ class JobManager:
             except CancelledDownloadError:
                 raise
             except Exception as exc:
+                if cancel_ev.is_set():
+                    raise CancelledDownloadError("Cancelled during download") from exc
                 err_str = str(exc) or exc.__class__.__name__
                 category = classify_error(err_str)
                 if _is_youtube_block_error(err_str, category):

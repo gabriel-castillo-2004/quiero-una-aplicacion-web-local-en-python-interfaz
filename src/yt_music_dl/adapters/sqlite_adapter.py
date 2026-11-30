@@ -563,6 +563,24 @@ class SqlitePersistenceAdapter:
             conn.commit()
         return [dict(row) for row in rows]
 
+    def clear_non_completed_queue(self) -> int:
+        """Delete all non-completed queue_items and jobs while preserving completed tracks."""
+        with self._lock, self._connect() as conn:
+            cur_items = conn.execute(
+                """
+                DELETE FROM queue_items
+                WHERE UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'DOWNLOADED')
+                """
+            )
+            conn.execute(
+                """
+                DELETE FROM jobs
+                WHERE UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'DOWNLOADED')
+                """
+            )
+            conn.commit()
+            return int(cur_items.rowcount or 0)
+
     def get_telemetry_summary(self) -> dict[str, Any]:
         """Compute aggregate track timings, success rate, quarantine count, and failure causes."""
         with self._lock, self._connect() as conn:

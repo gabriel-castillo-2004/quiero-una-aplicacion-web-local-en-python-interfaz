@@ -245,7 +245,10 @@
           <button type="button" class="queue-filter-btn" data-queue-filter="completed">Completadas (0)</button>
           <button type="button" class="queue-filter-btn" data-queue-filter="failed">Errores (0)</button>
         </div>
-        <button id="retry-failed-tracks-btn" type="button" class="btn-secondary btn-xs" hidden>Reintentar fallidas</button>
+        <div class="live-queue-actions">
+          <button id="retry-failed-tracks-btn" type="button" class="btn-secondary btn-xs" hidden>Reintentar fallidas</button>
+          <button id="downloads-clear-queue-btn" type="button" class="btn-secondary btn-xs js-clear-queue-btn">Vaciar cola</button>
+        </div>
       </div>
       <ul id="live-track-queue" class="live-track-queue"></ul>
       <div class="summary-row">
@@ -297,7 +300,10 @@
       <div id="library-queue-section" class="library-queue-section" hidden>
         <div class="library-queue-header">
           <span id="library-queue-summary" class="sub">0 pistas pendientes en cola</span>
-          <button id="library-queue-toggle-btn" type="button" class="btn-secondary btn-xs" aria-expanded="false">Mostrar</button>
+          <div class="library-queue-actions">
+            <button id="library-clear-queue-btn" type="button" class="btn-secondary btn-xs js-clear-queue-btn">Vaciar cola</button>
+            <button id="library-queue-toggle-btn" type="button" class="btn-secondary btn-xs" aria-expanded="false">Mostrar</button>
+          </div>
         </div>
         <ul id="library-queue-list" class="library-queue-list" hidden></ul>
       </div>
@@ -335,6 +341,7 @@
               <option value="6">6</option>
             </select>
           </label>
+          <button id="telemetry-clear-queue-btn" type="button" class="btn-secondary btn-xs js-clear-queue-btn">Vaciar cola</button>
           <button id="copy-telemetry-report-btn" type="button" class="btn-secondary btn-xs">Copiar reporte técnico</button>
           <button id="telemetry-refresh-btn" type="button" class="btn-secondary btn-xs">Actualizar</button>
         </div>
