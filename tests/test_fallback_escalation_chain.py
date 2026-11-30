@@ -440,3 +440,96 @@ def test_direct_url_all_steps_fail_preserves_disk_files_sqlite_and_records_live_
             assert tag in live_log_text, f"Expected {tag} in live_logs: {live_log_text}"
     finally:
         manager.shutdown()
+
+
+def test_retry_job_executes_same_five_step_escalation_chain(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retrying a failed track must run the same 5-step escalation chain and log all stages."""
+    expected_cookies = r"C:\Users\Angel laptopJaz\cookies.txt"
+    monkeypatch.setattr(
+        ytdlp_adapter_mod,
+        "resolve_cookies_file",
+        lambda explicit=None: expected_cookies,
+    )
+
+    attempt_urls: list[str] = []
+    allow_soundcloud_on_retry = False
+
+    def fake_factory(opts: dict[str, Any]) -> Any:
+        mock_ydl = MagicMock()
+        mock_ydl.__enter__.return_value = mock_ydl
+        mock_ydl.__exit__.return_value = False
+
+        def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
+            if download:
+                attempt_urls.append(url)
+                if allow_soundcloud_on_retry and url.startswith("scsearch5:"):
+                    return {
+                        "_type": "playlist",
+                        "entries": [{"id": "sc_retry_1", "title": "Retry Track"}],
+                    }
+            raise RuntimeError("ERROR: Failed to extract media information")
+
+        mock_ydl.extract_info.side_effect = fake_extract
+        return mock_ydl
+
+    music_dir = tmp_path / "music"
+    music_dir.mkdir(parents=True, exist_ok=True)
+    persistence = SqlitePersistenceAdapter(tmp_path / "yt_music_dl.db")
+    adapter = YtDlpAdapter(ydl_factory=fake_factory, max_retries=3, backoff_base=0.0)
+    manager = JobManager(
+        downloader=adapter,
+        fs=LocalFileSystemAdapter(),
+        event_bus=InMemoryEventBus(),
+        staging_root=tmp_path / "staging",
+        store=persistence,
+        max_workers=1,
+    )
+    try:
+        initial = manager.submit_job(
+            DownloadRequest(
+                url="https://www.youtube.com/watch?v=retryMe001",
+                dest_dir=music_dir,
+                audio_format="mp3",
+                is_playlist=False,
+                quality="192",
+                track_metadata=(
+                    {
+                        "index": 1,
+                        "id": "retryMe001",
+                        "title": "Retry Track",
+                        "artist": "Test Artist",
+                        "url": "https://www.youtube.com/watch?v=retryMe001",
+                    },
+                ),
+            )
+        )
+        first_terminal = _wait_for_terminal(manager, initial.job_id)
+        assert first_terminal.status == "failed"
+        assert len(attempt_urls) == 5
+
+        attempt_urls.clear()
+        allow_soundcloud_on_retry = True
+
+        retried = manager.retry_job(initial.job_id)
+        assert retried is not None
+        retry_terminal = _wait_for_terminal(manager, retried.job_id)
+        assert retry_terminal.status == "completed"
+        assert len(attempt_urls) == 5
+        assert attempt_urls[3].startswith("ytsearch5:")
+        assert attempt_urls[4].startswith("scsearch5:")
+
+        telemetry = manager.get_telemetry()
+        live_log_text = "\n".join(entry["message"] for entry in telemetry["live_logs"])
+        for tag in (
+            "[YT Directo]",
+            "[YT Cliente Alternativo]",
+            "[YT + Cookies]",
+            "[YT Búsqueda por Título]",
+            "[SoundCloud]",
+        ):
+            assert tag in live_log_text, f"Expected {tag} in live_logs after retry"
+    finally:
+        manager.shutdown()
