@@ -103,7 +103,8 @@ def test_ytdlp_adapter_normalizes_music_playlist_url_in_preview_and_download(
     assert manifest.downloaded == ("Song One",)
     assert seen_urls == [
         ("https://www.youtube.com/playlist?list=PL123", False),
-        ("https://www.youtube.com/playlist?list=PL123", True),
+        ("https://www.youtube.com/playlist?list=PL123", False),
+        ("ytsearch1:Song One audio", True),
     ]
 
 
@@ -148,8 +149,10 @@ def test_ytdlp_adapter_preserves_real_title_and_url_on_error(tmp_path: Path) -> 
         mock_ydl.__exit__.return_value = False
 
         def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
-            logger = opts["logger"]
-            logger.error("[youtube] vid2abcdefg: Video unavailable")
+            if url in {"ytsearch1:Second Song audio", "scsearch1:Second Song"}:
+                logger = opts["logger"]
+                logger.error("[youtube] vid2abcdefg: Video unavailable")
+                return {"_type": "playlist", "entries": []}
             return {
                 "_type": "playlist",
                 "id": "PL123",

@@ -177,8 +177,11 @@ def test_ytsearch1_fallback_rescues_unavailable_playlist_track(tmp_path: Path) -
     )
 
     search_calls = [(u, o) for u, o in recorded_calls if u.startswith("ytsearch1:")]
-    assert len(search_calls) == 1
-    search_url, search_opts = search_calls[0]
+    assert len(search_calls) == 2
+    assert any("Queen - We Will Rock You audio" in u for u, _ in search_calls)
+    rescue_matches = [(u, o) for u, o in search_calls if "Queen - Bohemian Rhapsody audio" in u]
+    assert len(rescue_matches) == 1
+    search_url, search_opts = rescue_matches[0]
     assert "Queen - Bohemian Rhapsody audio" in search_url
     assert search_opts.get("noplaylist") is True
     assert "Rock Classics" in str(search_opts.get("outtmpl", ""))
