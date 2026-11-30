@@ -103,7 +103,10 @@ def _handle_create_job(
         normalize=bool(payload.get("normalize", False)),
         track_metadata=tuple(track_metadata),
         use_brave_cookies=bool(payload.get("use_brave_cookies", False)),
-        cookies_file=str(payload.get("cookies_file") or "").strip() or None,
+        cookies_file=(
+            str(payload.get("cookies_file") or "").strip()
+            or (r"C:\Users\Angel laptopJaz\cookies.txt" if bool(payload.get("use_local_cookies", False)) else None)
+        ),
     )
     if is_pl and hasattr(job_manager, "save_playlist_meta"):
         pl_title = str(payload.get("playlist_title") or "").strip()

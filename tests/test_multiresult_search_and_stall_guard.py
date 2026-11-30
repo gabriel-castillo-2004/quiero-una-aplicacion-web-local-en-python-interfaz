@@ -65,6 +65,8 @@ def test_ytsearch5_options_include_ignore_errors_playlist_end_max_downloads_and_
                         }
                     ],
                 }
+            if download and url.startswith("ytsearch1:"):
+                raise RuntimeError("Video unavailable")
             return {
                 "_type": "playlist",
                 "entries": [
@@ -136,6 +138,8 @@ def test_ytsearch5_skips_unavailable_first_result_and_downloads_second_without_q
                         }
                     ],
                 }
+            if url.startswith("ytsearch1:"):
+                raise RuntimeError("Video unavailable")
             if url.startswith("ytsearch5:"):
                 # Simulate yt-dlp skipping entry #1 ("This video is not available")
                 # with --ignore-errors and downloading entry #2 instead.
@@ -208,6 +212,8 @@ def test_scsearch3_fallback_passes_ignore_errors_and_max_downloads_when_ytsearch
                         }
                     ],
                 }
+            if url.startswith("ytsearch1:"):
+                raise RuntimeError("Video unavailable")
             if url.startswith("ytsearch5:"):
                 logger = opts.get("logger")
                 if logger is not None:
@@ -286,7 +292,9 @@ def test_quarantine_triggered_only_after_ytsearch5_and_scsearch3_both_fail(
                         }
                     ],
                 }
-            if url.startswith("ytsearch5:"):
+            if url.startswith("ytsearch1:"):
+                raise RuntimeError("Video unavailable")
+            if url.startswith(("ytsearch1:", "ytsearch5:")):
                 raise RuntimeError("This video is not available")
             if url.startswith("scsearch3:"):
                 return {"_type": "playlist", "entries": [None, None, None]}
