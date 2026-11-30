@@ -59,13 +59,6 @@ def test_mod12_ytdlp_progress_reports_track_index_and_title(tmp_path: Path) -> N
     snapshots: list[ProgressSnapshot] = []
 
     def fake_extract_info(url: str, download: bool = True) -> dict[str, Any]:
-        if not download:
-            return {
-                "_type": "playlist",
-                "id": "PL123",
-                "title": "My Playlist",
-                "entries": [{"id": "abc", "title": "Track One"}],
-            }
         hook = captured_opts["progress_hooks"][0]
         hook(
             {
@@ -92,7 +85,8 @@ def test_mod12_ytdlp_progress_reports_track_index_and_title(tmp_path: Path) -> N
         )
         return {
             "_type": "playlist",
-            "id": "ytsearch1",
+            "id": "PL123",
+            "title": "My Playlist",
             "entries": [{"id": "abc", "title": "Track One"}],
         }
 
@@ -125,8 +119,7 @@ def test_mod12_ytdlp_progress_reports_track_index_and_title(tmp_path: Path) -> N
 
     assert manifest.downloaded == ("Track One",)
     assert captured_opts["download_archive"] == str(archive_file)
-    assert "My Playlist" in captured_opts["outtmpl"]
-    assert "01 - %(title)s" in captured_opts["outtmpl"]
+    assert "%(playlist_title)s" in captured_opts["outtmpl"]
     assert captured_opts["postprocessors"][0]["preferredcodec"] == "mp3"
     assert captured_opts["postprocessors"][0]["preferredquality"] == "320"
     assert captured_opts["postprocessors"][2] == {"key": "FFmpegMetadata", "add_metadata": True}

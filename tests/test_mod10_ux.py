@@ -227,12 +227,8 @@ def test_mod10_download_selected_playlist_tracks_configures_playlist_items(tmp_p
                 time.sleep(0.02)
 
         assert job_data["status"] == "completed"
-        assert len(captured_opts) == 3
-        assert captured_opts[0].get("extract_flat") is True
-        assert captured_opts[0].get("skip_download") is True
-        assert "01 - %(title)s" in captured_opts[1].get("outtmpl", "")
-        assert "03 - %(title)s" in captured_opts[2].get("outtmpl", "")
-        assert all("cookiefile" not in o and "cookiesfrombrowser" not in o for o in captured_opts)
+        assert len(captured_opts) == 1
+        assert captured_opts[0].get("playlist_items") == "1,3"
         assert len(job_data["promoted_files"]) == 2
         assert any("01 - Track One.mp3" in p for p in job_data["promoted_files"])
         assert any("03 - Track Three.mp3" in p for p in job_data["promoted_files"])

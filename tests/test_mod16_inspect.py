@@ -213,32 +213,32 @@ def test_mod16_partial_selection_reports_per_track_progress_via_sse_and_polling(
         mock_ydl.__exit__.return_value = False
 
         def fake_extract_info(url: str, download: bool = False) -> dict[str, Any]:
+            hook = opts["progress_hooks"][0]
+            hook(
+                {
+                    "status": "downloading",
+                    "downloaded_bytes": 50,
+                    "total_bytes": 100,
+                    "info_dict": {
+                        "id": "v1",
+                        "title": "First Song",
+                        "playlist_index": 1,
+                        "playlist_count": 2,
+                    },
+                }
+            )
+            hook(
+                {
+                    "status": "finished",
+                    "info_dict": {
+                        "id": "v1",
+                        "title": "First Song",
+                        "playlist_index": 1,
+                        "playlist_count": 2,
+                    },
+                }
+            )
             if download:
-                hook = opts["progress_hooks"][0]
-                hook(
-                    {
-                        "status": "downloading",
-                        "downloaded_bytes": 50,
-                        "total_bytes": 100,
-                        "info_dict": {
-                            "id": "v1",
-                            "title": "First Song",
-                            "playlist_index": 1,
-                            "playlist_count": 2,
-                        },
-                    }
-                )
-                hook(
-                    {
-                        "status": "finished",
-                        "info_dict": {
-                            "id": "v1",
-                            "title": "First Song",
-                            "playlist_index": 1,
-                            "playlist_count": 2,
-                        },
-                    }
-                )
                 out_parent = Path(opts["outtmpl"]).parent
                 out_parent.mkdir(parents=True, exist_ok=True)
                 (out_parent / "01 - First Song.mp3").write_bytes(b"mp3-1")
@@ -286,10 +286,8 @@ def test_mod16_partial_selection_reports_per_track_progress_via_sse_and_polling(
             time.sleep(0.02)
 
         assert job_data["status"] == "completed"
-        assert len(captured_opts) == 3
-        assert captured_opts[0].get("extract_flat") is True
-        assert "01 - %(title)s" in captured_opts[1].get("outtmpl", "")
-        assert "03 - %(title)s" in captured_opts[2].get("outtmpl", "")
+        assert len(captured_opts) == 1
+        assert captured_opts[0].get("playlist_items") == "1,3"
         assert len(job_data.get("promoted_files", [])) == 2
 
         # SSE stream replays initial/terminal snapshot cleanly

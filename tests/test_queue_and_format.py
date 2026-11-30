@@ -80,32 +80,32 @@ def test_playlist_progress_hooks_report_percentage_status_and_position_via_sse_a
         mock_ydl.__exit__.return_value = False
 
         def fake_extract_info(url: str, download: bool = False) -> dict[str, Any]:
+            hook = opts["progress_hooks"][0]
+            hook(
+                {
+                    "status": "downloading",
+                    "downloaded_bytes": 500,
+                    "total_bytes": 1000,
+                    "info_dict": {
+                        "id": "trk2",
+                        "title": "Second Track",
+                        "playlist_index": 2,
+                        "playlist_count": 5,
+                    },
+                }
+            )
+            hook(
+                {
+                    "status": "finished",
+                    "info_dict": {
+                        "id": "trk2",
+                        "title": "Second Track",
+                        "playlist_index": 2,
+                        "playlist_count": 5,
+                    },
+                }
+            )
             if download:
-                hook = opts["progress_hooks"][0]
-                hook(
-                    {
-                        "status": "downloading",
-                        "downloaded_bytes": 500,
-                        "total_bytes": 1000,
-                        "info_dict": {
-                            "id": "trk2",
-                            "title": "Second Track",
-                            "playlist_index": 2,
-                            "playlist_count": 5,
-                        },
-                    }
-                )
-                hook(
-                    {
-                        "status": "finished",
-                        "info_dict": {
-                            "id": "trk2",
-                            "title": "Second Track",
-                            "playlist_index": 2,
-                            "playlist_count": 5,
-                        },
-                    }
-                )
                 out_parent = Path(opts["outtmpl"]).parent
                 out_parent.mkdir(parents=True, exist_ok=True)
                 (out_parent / "02 - Second Track.opus").write_bytes(b"original-opus-bytes")
