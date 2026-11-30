@@ -285,6 +285,45 @@ def resolve_cookies_file(explicit_path: str | Path | None = None) -> str | None:
     return None
 
 
+def _build_outtmpl(staging_dir: Path, is_playlist: bool) -> str:
+    """Build the yt-dlp output template for single tracks or playlists."""
+    if is_playlist:
+        return str(
+            staging_dir
+            / "%(playlist_title)s"
+            / "%(playlist_index&{:02d} - |)s%(title)s.%(ext)s"
+        )
+    return str(staging_dir / "Sencillos" / "%(title)s.%(ext)s")
+
+
+def _build_postprocessors(audio_format: str, quality: str) -> list[dict[str, Any]]:
+    """Build the ordered yt-dlp postprocessor chain for audio and cover art."""
+    if audio_format == "m4a" and quality == "best":
+        preferred_quality = "0"
+    elif quality in {"320", "192", "best"}:
+        preferred_quality = "0" if quality == "best" else quality
+    else:
+        preferred_quality = "192"
+
+    postprocessors: list[dict[str, Any]] = []
+    if audio_format in {"mp3", "m4a"}:
+        postprocessors.append(
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": audio_format,
+                "preferredquality": preferred_quality,
+            }
+        )
+    postprocessors.extend(
+        [
+            {"key": "FFmpegThumbnailsConvertor", "format": "jpg"},
+            {"key": "FFmpegMetadata", "add_metadata": True},
+            {"key": "EmbedThumbnail"},
+        ]
+    )
+    return postprocessors
+
+
 def build_ytdlp_options(
     *,
     request: DownloadRequest,
@@ -298,50 +337,9 @@ def build_ytdlp_options(
     if request.audio_format not in ALLOWED_AUDIO_FORMATS:
         raise ValueError(f"Unsupported audio format: {request.audio_format!r}")
 
-    if request.is_playlist:
-        outtmpl = str(
-            staging_dir
-            / "%(playlist_title)s"
-            / "%(playlist_index&{:02d} - |)s%(title)s.%(ext)s"
-        )
-    else:
-        outtmpl = str(staging_dir / "Sencillos" / "%(title)s.%(ext)s")
-
-    if request.audio_format == "m4a" and request.quality == "best":
-        preferred_quality = "0"
-    elif request.quality in {"320", "192", "best"}:
-        preferred_quality = "0" if request.quality == "best" else request.quality
-    else:
-        preferred_quality = "192"
-
-    postprocessors: list[dict[str, Any]] = []
-    if request.audio_format in {"mp3", "m4a"}:
-        postprocessors.append(
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": request.audio_format,
-                "preferredquality": preferred_quality,
-            }
-        )
-    postprocessors.extend(
-        [
-            {
-                "key": "FFmpegThumbnailsConvertor",
-                "format": "jpg",
-            },
-            {
-                "key": "FFmpegMetadata",
-                "add_metadata": True,
-            },
-            {
-                "key": "EmbedThumbnail",
-            },
-        ]
-    )
-
     opts: dict[str, Any] = {
         "format": "bestaudio/best",
-        "outtmpl": outtmpl,
+        "outtmpl": _build_outtmpl(staging_dir, request.is_playlist),
         "download_archive": str(archive_path),
         "writethumbnail": True,
         "noplaylist": not request.is_playlist,
@@ -354,7 +352,7 @@ def build_ytdlp_options(
         "retries": 3,
         "fragment_retries": 3,
         "progress_hooks": [progress_hook],
-        "postprocessors": postprocessors,
+        "postprocessors": _build_postprocessors(request.audio_format, request.quality),
         "extractor_args": (
             extractor_args
             if extractor_args is not None
@@ -550,6 +548,75 @@ class YtDlpAdapter:
                     continue
                 return None
 
+    def _handle_missing_playlist_entry(
+        self,
+        *,
+        orig_index: int,
+        meta: dict[str, Any],
+        info: dict[str, Any],
+        playlist_folder: str,
+        capture_logger: _YtdlpCaptureLogger,
+        staging_dir: Path,
+        base_opts: dict[str, Any],
+        is_cancelled: Callable[[], bool],
+        downloaded: list[str],
+        failed: list[dict[str, str]],
+        tracks: list[TrackResult],
+    ) -> None:
+        """Handle a None playlist entry by attempting search rescue or recording failure."""
+        err_id = str(meta.get("id") or f"track-{orig_index}")
+        real_title = str(meta.get("title") or f"Pista {orig_index}")
+        track_url = meta.get("url")
+        reason = (
+            capture_logger.get_error(err_id)
+            or capture_logger.pop_next_error()
+            or capture_logger.last_error
+            or "Video unavailable or private"
+        )
+        can_rescue = (
+            classify_error(reason) == "UNAVAILABLE_VIDEO"
+            and not _is_bot_or_403_error(reason)
+            and real_title
+            and not real_title.startswith("Pista ")
+            and not is_cancelled()
+        )
+        if can_rescue:
+            rescued = self._rescue_unavailable_track(
+                meta=meta,
+                real_title=real_title,
+                orig_index=orig_index,
+                playlist_folder=playlist_folder,
+                playlist_id=info.get("id"),
+                staging_dir=staging_dir,
+                base_opts=base_opts,
+            )
+            if rescued is not None:
+                rescued_vid = str(rescued.get("id") or err_id)
+                rescued_title = (
+                    clean_track_title(str(rescued.get("title") or real_title)) or real_title
+                )
+                rescued_url = rescued.get("webpage_url") or rescued.get("url") or track_url
+                downloaded.append(rescued_title)
+                tracks.append(
+                    TrackResult(
+                        track_id=rescued_vid,
+                        title=rescued_title,
+                        status="downloaded",
+                        url=str(rescued_url) if rescued_url else None,
+                    )
+                )
+                return
+        failed.append({"id": err_id, "title": real_title, "reason": reason})
+        tracks.append(
+            TrackResult(
+                track_id=err_id,
+                title=real_title,
+                status="failed",
+                reason=reason,
+                url=str(track_url) if track_url else None,
+            )
+        )
+
     def _process_playlist_entry(
         self,
         *,
@@ -578,56 +645,18 @@ class YtDlpAdapter:
         )
         meta = metadata_by_index.get(orig_index) or metadata_by_pos.get(idx) or {}
         if entry is None:
-            err_id = str(meta.get("id") or f"track-{orig_index}")
-            real_title = str(meta.get("title") or f"Pista {orig_index}")
-            track_url = meta.get("url")
-            reason = (
-                capture_logger.get_error(err_id)
-                or capture_logger.pop_next_error()
-                or capture_logger.last_error
-                or "Video unavailable or private"
-            )
-            if (
-                classify_error(reason) == "UNAVAILABLE_VIDEO"
-                and not _is_bot_or_403_error(reason)
-                and real_title
-                and not real_title.startswith("Pista ")
-                and not is_cancelled()
-            ):
-                rescued = self._rescue_unavailable_track(
-                    meta=meta,
-                    real_title=real_title,
-                    orig_index=orig_index,
-                    playlist_folder=playlist_folder,
-                    playlist_id=info.get("id"),
-                    staging_dir=staging_dir,
-                    base_opts=base_opts,
-                )
-                if rescued is not None:
-                    rescued_vid = str(rescued.get("id") or err_id)
-                    rescued_title = (
-                        clean_track_title(str(rescued.get("title") or real_title)) or real_title
-                    )
-                    rescued_url = rescued.get("webpage_url") or rescued.get("url") or track_url
-                    downloaded.append(rescued_title)
-                    tracks.append(
-                        TrackResult(
-                            track_id=rescued_vid,
-                            title=rescued_title,
-                            status="downloaded",
-                            url=str(rescued_url) if rescued_url else None,
-                        )
-                    )
-                    return
-            failed.append({"id": err_id, "title": real_title, "reason": reason})
-            tracks.append(
-                TrackResult(
-                    track_id=err_id,
-                    title=real_title,
-                    status="failed",
-                    reason=reason,
-                    url=str(track_url) if track_url else None,
-                )
+            self._handle_missing_playlist_entry(
+                orig_index=orig_index,
+                meta=meta,
+                info=info,
+                playlist_folder=playlist_folder,
+                capture_logger=capture_logger,
+                staging_dir=staging_dir,
+                base_opts=base_opts,
+                is_cancelled=is_cancelled,
+                downloaded=downloaded,
+                failed=failed,
+                tracks=tracks,
             )
             return
 
@@ -635,26 +664,19 @@ class YtDlpAdapter:
         raw_title = str(entry.get("title") or meta.get("title") or vid)
         title = clean_track_title(raw_title) or raw_title
         track_url = entry.get("webpage_url") or entry.get("url") or meta.get("url")
-        if vid in seen_archive_before:
+        status = "skipped" if vid in seen_archive_before else "downloaded"
+        if status == "skipped":
             skipped_archive.append(vid)
-            tracks.append(
-                TrackResult(
-                    track_id=vid,
-                    title=title,
-                    status="skipped",
-                    url=str(track_url) if track_url else None,
-                )
-            )
         else:
             downloaded.append(title)
-            tracks.append(
-                TrackResult(
-                    track_id=vid,
-                    title=title,
-                    status="downloaded",
-                    url=str(track_url) if track_url else None,
-                )
+        tracks.append(
+            TrackResult(
+                track_id=vid,
+                title=title,
+                status=status,
+                url=str(track_url) if track_url else None,
             )
+        )
 
     def _build_manifest_from_info(
         self,
@@ -1262,7 +1284,25 @@ class YtDlpAdapter:
         )
 
         try:
-            if request.is_playlist:
+            use_cookie_free_playlist = False
+            if request.is_playlist and not request.selected_tracks:
+                if (
+                    "music.youtube.com" in request.url.lower()
+                    and not request.track_metadata
+                    and self._get_cached_preview(target_url) is None
+                ):
+                    use_cookie_free_playlist = True
+                elif (
+                    request.track_metadata
+                    and "music.youtube.com" not in request.url.lower()
+                    and any(
+                        isinstance(m, dict) and m.get("artist")
+                        for m in request.track_metadata
+                    )
+                ):
+                    use_cookie_free_playlist = True
+
+            if use_cookie_free_playlist:
                 return self._download_playlist_cookie_free(
                     target_url=target_url,
                     request=request,
