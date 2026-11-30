@@ -20,7 +20,12 @@ if _SRC_DIR not in sys.path:
 
 from yt_music_dl.adapters.fs_adapter import LocalFileSystemAdapter
 from yt_music_dl.adapters.sqlite_adapter import SqlitePersistenceAdapter
-from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter, build_ytdlp_options, classify_error
+from yt_music_dl.adapters.ytdlp_adapter import (
+    YtDlpAdapter,
+    build_ytdlp_options,
+    classify_error,
+    resolve_cookies_file,
+)
 from yt_music_dl.app import create_app
 from yt_music_dl.event_bus import InMemoryEventBus
 from yt_music_dl.job_manager import JobManager
@@ -536,3 +541,98 @@ def test_quarantine_retry_uses_cookies_txt_without_duplicating_archive(
     assert str(seen_opts[0].get("cookiefile", "")).endswith("cookies.txt")
     assert manifest.downloaded == ("Rescued Track",)
     assert "vid_done0001" in archive_path.read_text(encoding="utf-8")
+
+
+def test_explicit_cookies_file_passed_via_api_and_ytdlp_options(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    custom_cookies = tmp_path / "custom" / "my_yt_cookies.txt"
+    custom_cookies.parent.mkdir(parents=True)
+    custom_cookies.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+
+    dl = _StubDownloader()
+    app, _, manager, _ = _make_test_app(tmp_path, downloader=dl)
+    client = app.test_client()
+
+    dest_dir = tmp_path / "music"
+    dest_dir.mkdir()
+    resp = client.post(
+        "/api/jobs",
+        json={
+            "url": "https://www.youtube.com/watch?v=vid00123456",
+            "dest_dir": str(dest_dir),
+            "audio_format": "mp3",
+            "quality": "192",
+            "cookies_file": str(custom_cookies),
+        },
+        headers={"X-CSRF-Token": "test-csrf-token"},
+    )
+    assert resp.status_code in (200, 201, 202)
+    job = manager.get_job(resp.get_json()["job_id"])
+    assert job is not None
+    assert job.request.cookies_file == str(custom_cookies)
+
+    opts = build_ytdlp_options(
+        request=job.request,
+        staging_dir=tmp_path / "staging",
+        archive_path=tmp_path / "archive.txt",
+        progress_hook=lambda _d: None,
+    )
+    assert opts.get("cookiefile") == str(custom_cookies.resolve())
+
+    with caplog.at_level(logging.WARNING):
+        missing = resolve_cookies_file(tmp_path / "does_not_exist.txt")
+    assert missing is None
+    assert any("cookies" in rec.message.lower() for rec in caplog.records)
+
+
+def test_retry_quarantine_endpoint_forwards_cookies_file_and_skips_completed(
+    tmp_path: Path,
+) -> None:
+    custom_cookies = tmp_path / "fresh_cookies.txt"
+    custom_cookies.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+
+    dl = _StubDownloader()
+    app, persistence, _, _ = _make_test_app(tmp_path, downloader=dl)
+    client = app.test_client()
+
+    dest_dir = tmp_path / "music"
+    dest_dir.mkdir()
+
+    persistence.enqueue_items(
+        "job-done-c",
+        [{"url": "https://www.youtube.com/watch?v=vid_done0001", "title": "Already Done"}],
+    )
+    persistence.update_queue_item("job-done-c", status="COMPLETED", total_ms=10.0)
+
+    persistence.enqueue_items(
+        "job-quar-c",
+        [{"url": "https://music.youtube.com/watch?v=vid_bad00002", "title": "Bot Blocked Track"}],
+    )
+    persistence.update_queue_item(
+        "job-quar-c",
+        status="QUARANTINE",
+        error_category="BOT_BLOCKED",
+        error_detail="Sign in to confirm you're not a bot",
+    )
+
+    resp = client.post(
+        "/api/telemetry/retry-quarantine",
+        json={
+            "dest_dir": str(dest_dir),
+            "cookies_file": str(custom_cookies),
+        },
+        headers={"X-CSRF-Token": "test-csrf-token"},
+    )
+    assert resp.status_code == 200
+    assert resp.get_json().get("retried_count", 0) >= 1
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and not dl.calls:
+        time.sleep(0.05)
+
+    assert dl.calls
+    assert dl.calls[0].cookies_file == str(custom_cookies)
+    assert all("vid_done0001" not in call.url for call in dl.calls)
+
