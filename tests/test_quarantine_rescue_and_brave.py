@@ -117,7 +117,7 @@ def test_ytsearch1_fallback_rescues_unavailable_playlist_track(tmp_path: Path) -
 
         def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
             recorded_calls.append((url, dict(opts)))
-            if url.startswith("ytsearch5:"):
+            if url.startswith(("ytsearch1:", "ytsearch5:")):
                 return {
                     "_type": "playlist",
                     "entries": [
@@ -176,7 +176,7 @@ def test_ytsearch1_fallback_rescues_unavailable_playlist_track(tmp_path: Path) -
         lambda: False,
     )
 
-    search_calls = [(u, o) for u, o in recorded_calls if u.startswith("ytsearch5:")]
+    search_calls = [(u, o) for u, o in recorded_calls if u.startswith(("ytsearch1:", "ytsearch5:"))]
     assert len(search_calls) == 1
     search_url, search_opts = search_calls[0]
     assert "Queen - Bohemian Rhapsody" in search_url
@@ -198,7 +198,7 @@ def test_ytsearch1_fallback_still_quarantines_when_search_also_fails(tmp_path: P
         mock_ydl.__exit__.return_value = False
 
         def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
-            if url.startswith("ytsearch5:"):
+            if url.startswith(("ytsearch1:", "ytsearch5:")):
                 return {"_type": "playlist", "entries": []}
             logger = opts["logger"]
             logger.error("[youtube] vid2abcdefg: Video unavailable")
@@ -309,7 +309,7 @@ def test_playlist_uses_flat_playlist_and_ytsearch1_without_direct_music_url_or_c
                         },
                     ],
                 }
-            if url.startswith("ytsearch5:"):
+            if url.startswith(("ytsearch1:", "ytsearch5:")):
                 return {
                     "_type": "playlist",
                     "entries": [{"id": "yt_found", "title": url}],
@@ -342,7 +342,7 @@ def test_playlist_uses_flat_playlist_and_ytsearch1_without_direct_music_url_or_c
 
     download_calls = [(u, o) for u, dl, o in recorded_calls if dl]
     assert len(download_calls) == 2
-    assert all(u.startswith("ytsearch5:") for u, _ in download_calls)
+    assert all(u.startswith("ytsearch1:") for u, _ in download_calls)
     assert any("Kavinsky - Nightcall" in u for u, _ in download_calls)
     assert any("HOME - Resonance" in u for u, _ in download_calls)
     assert all(
@@ -351,7 +351,8 @@ def test_playlist_uses_flat_playlist_and_ytsearch1_without_direct_music_url_or_c
     for _, o in download_calls:
         assert "cookiefile" not in o
         assert "cookiesfrombrowser" not in o
-        assert o.get("extractor_args") == {"youtube": {"player_client": ["android_vr", "ios"]}}
+        clients = o.get("extractor_args", {}).get("youtube", {}).get("player_client", [])
+        assert any(c in clients for c in ("tv", "web_safari", "android_vr"))
         assert o.get("sleep_interval") == 1
         assert o.get("max_sleep_interval") == 2.5
         assert o.get("sleep_interval_requests") == 0.75
@@ -488,7 +489,7 @@ def test_scsearch1_fallback_rescues_track_on_bot_unavailable_or_network_block(
                         }
                     ],
                 }
-            if url.startswith("ytsearch5:"):
+            if url.startswith(("ytsearch1:", "ytsearch5:")):
                 raise RuntimeError(yt_error_msg)
             if url.startswith("scsearch3:"):
                 return {
@@ -560,7 +561,7 @@ def test_scsearch1_fallback_marks_failed_when_soundcloud_also_fails(tmp_path: Pa
                         }
                     ],
                 }
-            if url.startswith("ytsearch5:"):
+            if url.startswith(("ytsearch1:", "ytsearch5:")):
                 raise RuntimeError("Video unavailable")
             if url.startswith("scsearch3:"):
                 return {"_type": "playlist", "entries": []}

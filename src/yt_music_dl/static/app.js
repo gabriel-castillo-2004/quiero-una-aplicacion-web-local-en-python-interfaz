@@ -11,6 +11,7 @@ const concurrencySelect = document.getElementById('concurrency-select');
 const skipDuplicatesCheckbox = document.getElementById('skip-duplicates-checkbox');
 const normalizeCheckbox = document.getElementById('normalize-audio-checkbox');
 const braveCookiesCheckbox = document.getElementById('brave-cookies-checkbox');
+const localCookiesCheckbox = document.getElementById('local-cookies-checkbox');
 const cookiesFileInput = document.getElementById('cookies-file-input');
 const submitBtn = document.getElementById('submit-btn');
 const cancelBtn = document.getElementById('cancel-btn');
@@ -2299,7 +2300,7 @@ if (tabTelemetry) {
   tabTelemetry.addEventListener('click', () => switchViewTab('telemetry'));
 }
 async function updateLiveWorkers(rawVal) {
-  const workers = Math.max(1, Math.min(Number.parseInt(rawVal, 10) || 3, 3));
+  const workers = Math.max(1, Math.min(Number.parseInt(rawVal, 10) || 3, 6));
   if (concurrencySelect) concurrencySelect.value = String(workers);
   if (telemetryWorkersSelect) telemetryWorkersSelect.value = String(workers);
   try {
@@ -2352,6 +2353,7 @@ if (retryQuarantineBtn) {
           format,
           quality,
           use_brave_cookies: braveCookiesCheckbox ? braveCookiesCheckbox.checked : false,
+          use_local_cookies: localCookiesCheckbox ? localCookiesCheckbox.checked : false,
           cookies_file: cookiesFileInput ? cookiesFileInput.value.trim() : '',
         }),
       });
@@ -2532,6 +2534,7 @@ form.addEventListener('submit', async (e) => {
       skip_duplicates: skipDuplicatesCheckbox ? skipDuplicatesCheckbox.checked : false,
       normalize: normalizeCheckbox ? normalizeCheckbox.checked : false,
       use_brave_cookies: braveCookiesCheckbox ? braveCookiesCheckbox.checked : false,
+      use_local_cookies: localCookiesCheckbox ? localCookiesCheckbox.checked : false,
       cookies_file: cookiesFileInput ? cookiesFileInput.value.trim() : '',
     };
     if (previewSource && !previewSource.loading && !previewSource.error) {

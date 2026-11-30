@@ -149,7 +149,7 @@ def test_ui_exposes_live_worker_selector_in_descargas_and_telemetry_default_3(
     parser.feed(html)
 
     worker_selects = [
-        sel for sel in parser.selects if sel["options"] == ["1", "2", "3"]
+        sel for sel in parser.selects if sel["options"] == ["1", "2", "3", "4", "5", "6"]
     ]
     descargas_selects = [sel for sel in worker_selects if not sel["in_telemetry"]]
     telemetry_selects = [sel for sel in worker_selects if sel["in_telemetry"]]
@@ -207,7 +207,7 @@ def test_api_telemetry_workers_endpoint_updates_live_concurrency_and_validates_i
     client = app.test_client()
     headers = {"X-CSRF-Token": "test-csrf-token"}
     try:
-        for count in (1, 2, 3):
+        for count in (1, 2, 3, 4, 5, 6):
             res = client.post(
                 "/api/telemetry/workers",
                 json={"workers": count},
@@ -218,7 +218,7 @@ def test_api_telemetry_workers_endpoint_updates_live_concurrency_and_validates_i
             assert data["workers"] == count
             assert data["telemetry"]["circuit_breaker"]["effective_concurrency"] == count
 
-        for bad_payload in ({"workers": 0}, {"workers": 4}, {"workers": "abc"}, {}):
+        for bad_payload in ({"workers": 0}, {"workers": 7}, {"workers": "abc"}, {}):
             bad_res = client.post(
                 "/api/telemetry/workers",
                 json=bad_payload,
@@ -407,7 +407,7 @@ def test_ytdlp_adapter_cleans_title_annotations_before_ytsearch1_and_scsearch1(
                         }
                     ],
                 }
-            if url.startswith("ytsearch5:"):
+            if url.startswith(("ytsearch1:", "ytsearch5:")):
                 raise RuntimeError("Video unavailable")
             if url.startswith("scsearch3:"):
                 return {
@@ -482,6 +482,8 @@ def test_ytdlp_adapter_retries_tv_web_client_before_scsearch1_on_failed_extract(
                         }
                     ],
                 }
+            if url.startswith("ytsearch1:"):
+                raise RuntimeError("ERROR: Failed to extract media information")
             if url.startswith("ytsearch5:") and client_list == ["android_vr", "ios"]:
                 raise RuntimeError("ERROR: Failed to extract media information")
             if url.startswith("ytsearch5:") and client_list == ["tv", "web"]:
@@ -554,7 +556,7 @@ def test_ytdlp_adapter_falls_back_to_scsearch1_after_tv_web_also_fails(
                         }
                     ],
                 }
-            if url.startswith("ytsearch5:"):
+            if url.startswith(("ytsearch1:", "ytsearch5:")):
                 raise RuntimeError("ERROR: Failed to extract media information")
             if url.startswith("scsearch3:"):
                 return {

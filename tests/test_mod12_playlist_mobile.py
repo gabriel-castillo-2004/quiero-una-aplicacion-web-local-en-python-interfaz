@@ -244,8 +244,13 @@ def test_mod12_archive_skips_existing_tracks_and_uses_192k_mp3(tmp_path: Path) -
     )
 
     assert captured_opts["download_archive"] == str(archive_file)
-    assert captured_opts["postprocessors"][0]["preferredcodec"] == "mp3"
-    assert captured_opts["postprocessors"][0]["preferredquality"] == "192"
+    # Decoupled Producer-Consumer: network phase downloads raw stream without inline FFmpeg
+    assert captured_opts["postprocessors"] == []
+    from yt_music_dl.adapters.ytdlp_adapter import _build_postprocessors
+
+    pp = _build_postprocessors(req.audio_format, req.quality)
+    assert pp[0]["preferredcodec"] == "mp3"
+    assert pp[0]["preferredquality"] == "192"
     assert manifest.skipped_archive == ("old123",)
     assert manifest.downloaded == ("Brand New Track",)
     assert [t.status for t in manifest.tracks] == ["skipped", "downloaded"]

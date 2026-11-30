@@ -119,7 +119,7 @@ def main() -> None:
         os.environ.get("YT_MUSIC_DL_STATE_DB", str(Path.home() / ".yt_music_dl" / "state.db"))
     )
     store = SqlitePersistenceAdapter(store_path)
-    max_workers = max(1, min(int(os.environ.get("YT_MUSIC_DL_MAX_WORKERS", "3")), 3))
+    max_workers = max(1, min(int(os.environ.get("YT_MUSIC_DL_MAX_WORKERS", "3")), 6))
     job_manager = JobManager(
         downloader=downloader,
         fs=fs,

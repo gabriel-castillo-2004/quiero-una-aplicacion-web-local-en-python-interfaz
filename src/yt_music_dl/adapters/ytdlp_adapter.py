@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import logging
 from pathlib import Path
 from typing import Any, Callable
 import re
 import shutil
+import subprocess
 import threading
 import time
 
 logger = logging.getLogger(__name__)
+
+FFMPEG_CONCURRENCY = 2
 
 from yt_music_dl.models import (
     ALLOWED_AUDIO_FORMATS,
@@ -154,6 +158,17 @@ def _is_bot_or_403_error(msg: str) -> bool:
     """Return True when an error message indicates HTTP 403 or YouTube bot verification."""
     lower = msg.lower()
     return any(marker in lower for marker in _BOT_OR_403_MARKERS)
+
+
+def _is_age_or_unavailable_error(msg: str) -> bool:
+    """Return True when an error indicates age restriction or unavailable video."""
+    lower = (msg or "").lower()
+    return (
+        "sign in to confirm your age" in lower
+        or "confirm your age" in lower
+        or "video unavailable" in lower
+        or "unavailable" in lower
+    )
 
 
 _SEARCH_PARENS_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
@@ -394,6 +409,10 @@ def build_ytdlp_options(
         opts["playlist_items"] = ",".join(str(idx) for idx in request.selected_tracks)
     if getattr(request, "normalize", False) and request.audio_format in {"mp3", "m4a"}:
         opts["postprocessor_args"] = {"extractaudio": ["-af", "loudnorm"]}
+    if getattr(request, "cookies_file", None):
+        resolved_cookies = resolve_cookies_file(request.cookies_file)
+        if resolved_cookies:
+            opts["cookiefile"] = resolved_cookies
     return opts
 
 
@@ -409,6 +428,8 @@ class YtDlpAdapter:
         preview_cache_ttl: float = 300.0,
         preview_cache_max_entries: int = 128,
         watchdog_timeout_s: float = 20.0,
+        network_workers: int = 3,
+        ffmpeg_concurrency: int = FFMPEG_CONCURRENCY,
     ) -> None:
         self._ydl_factory = ydl_factory or _default_ydl_factory
         self._max_retries = max(0, int(max_retries))
@@ -416,10 +437,21 @@ class YtDlpAdapter:
         self._preview_cache_ttl = max(0.0, float(preview_cache_ttl))
         self._preview_cache_max_entries = max(0, int(preview_cache_max_entries))
         self._watchdog_timeout_s = max(0.0, float(watchdog_timeout_s))
+        self._network_workers = max(1, min(int(network_workers), 6))
+        self._ffmpeg_concurrency = max(1, int(ffmpeg_concurrency))
+        self._ffmpeg_semaphore = threading.Semaphore(self._ffmpeg_concurrency)
         self._preview_cache_lock = threading.Lock()
         self._preview_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
         self._cover_cache_lock = threading.Lock()
         self._cover_cache: OrderedDict[str, str] = OrderedDict()
+
+    @property
+    def network_workers(self) -> int:
+        return self._network_workers
+
+    @network_workers.setter
+    def network_workers(self, value: int) -> None:
+        self._network_workers = max(1, min(int(value), 6))
 
     def _cache_cover_key(self, thumb_url: str | None, album: str | None = None) -> str | None:
         key = (album or "").strip() or (thumb_url or "").strip()
@@ -471,9 +503,9 @@ class YtDlpAdapter:
         if (
             current_opts.get("cookiesfrombrowser") is not None
             and _is_cookie_lock_error(exc)
-            and not state["used_cookie_fallback"]
+            and not state["retried_without_cookies"]
         ):
-            state["used_cookie_fallback"] = True
+            state["retried_without_cookies"] = True
             self._emit_cookie_lock_warning(exc, on_progress)
             opts.pop("cookiesfrombrowser", None)
             state["current_opts"] = {
@@ -482,8 +514,20 @@ class YtDlpAdapter:
             capture_logger.reset()
             return True
 
-        if _is_bot_or_403_error(msg) and not state["used_fallback_client"]:
-            state["used_fallback_client"] = True
+        if (
+            (_is_bot_or_403_error(msg) or _is_age_or_unavailable_error(msg))
+            and not current_opts.get("cookiefile")
+            and not state.get("used_cookies_file")
+        ):
+            cookies_path = resolve_cookies_file(getattr(request, "cookies_file", None))
+            if cookies_path:
+                state["used_cookies_file"] = True
+                capture_logger.reset()
+                state["current_opts"] = {**current_opts, "cookiefile": cookies_path}
+                return True
+
+        if _is_bot_or_403_error(msg) and not state["used_secondary_client"]:
+            state["used_secondary_client"] = True
             capture_logger.reset()
             state["current_opts"] = {
                 **opts,
@@ -521,8 +565,8 @@ class YtDlpAdapter:
         """Run yt-dlp extract_info with cookie fallback, client fallback, and retries."""
         retry_state: dict[str, Any] = {
             "current_opts": dict(opts),
-            "used_fallback_client": False,
-            "used_cookie_fallback": False,
+            "used_secondary_client": False,
+            "retried_without_cookies": False,
             "attempt": 0,
         }
 
@@ -543,9 +587,9 @@ class YtDlpAdapter:
                     entries_check is not None
                     and any(e is None for e in entries_check)
                     and capture_logger.has_bot_or_403_error()
-                    and not retry_state["used_fallback_client"]
+                    and not retry_state["used_secondary_client"]
                 ):
-                    retry_state["used_fallback_client"] = True
+                    retry_state["used_secondary_client"] = True
                     capture_logger.reset()
                     retry_state["current_opts"] = {
                         **opts,
@@ -1003,11 +1047,12 @@ class YtDlpAdapter:
         playlist_folder: str | None,
         staging_dir: Path,
         base_opts: dict[str, Any],
+        temp_dir: Path | None = None,
     ) -> dict[str, Any]:
         track_opts: dict[str, Any] = {
             k: v
             for k, v in base_opts.items()
-            if k not in {"playlist_items", "ignoreerrors", "cookiefile", "cookiesfrombrowser"}
+            if k not in {"playlist_items", "ignoreerrors", "cookiesfrombrowser"}
         }
         track_opts["noplaylist"] = True
         track_opts["ignoreerrors"] = False
@@ -1015,7 +1060,12 @@ class YtDlpAdapter:
         track_opts["sleep_interval"] = 1
         track_opts["max_sleep_interval"] = 2.5
         track_opts["sleep_interval_requests"] = 0.75
-        if playlist_folder:
+        if temp_dir is not None:
+            raw_dir = temp_dir / f"track_{orig_index}"
+            track_opts["outtmpl"] = str(raw_dir / f"{orig_index:02d} - %(title)s.%(ext)s")
+            track_opts["postprocessors"] = []
+            track_opts.pop("postprocessor_hooks", None)
+        elif playlist_folder:
             track_opts["outtmpl"] = str(
                 staging_dir / playlist_folder / f"{orig_index:02d} - %(title)s.%(ext)s"
             )
@@ -1033,6 +1083,8 @@ class YtDlpAdapter:
         playlist_id: Any,
         capture_logger: _YtdlpCaptureLogger,
         is_cancelled: Callable[[], bool],
+        cookies_file_hint: str | None = None,
+        socket_timeout: float | None = None,
     ) -> tuple[dict[str, Any] | None, str | None]:
         attempt_opts = dict(track_opts)
         attempt_opts["extractor_args"] = {"youtube": {"player_client": client_list}}
@@ -1040,7 +1092,10 @@ class YtDlpAdapter:
         attempt_opts["playlistend"] = 1
         attempt_opts["max_downloads"] = 1
         attempt_opts["match_filter"] = _build_yt_search_match_filter()
+        if socket_timeout is not None:
+            attempt_opts["socket_timeout"] = socket_timeout
         attempt = 0
+        tried_cookies_file = bool(attempt_opts.get("cookiefile"))
         while True:
             if is_cancelled():
                 raise CancelledDownloadError("Download cancelled by user.")
@@ -1057,11 +1112,23 @@ class YtDlpAdapter:
                     or capture_logger.last_error
                     or "Video unavailable"
                 )
+                if not tried_cookies_file and _is_age_or_unavailable_error(reason):
+                    cookies_path = resolve_cookies_file(cookies_file_hint)
+                    if cookies_path:
+                        tried_cookies_file = True
+                        attempt_opts["cookiefile"] = cookies_path
+                        continue
                 return None, reason
             except (CancelledDownloadError, StalledDownloadError):
                 raise
             except Exception as exc:
                 msg = str(exc)
+                if not tried_cookies_file and _is_age_or_unavailable_error(msg):
+                    cookies_path = resolve_cookies_file(cookies_file_hint)
+                    if cookies_path:
+                        tried_cookies_file = True
+                        attempt_opts["cookiefile"] = cookies_path
+                        continue
                 if (
                     _is_transient_error(msg)
                     and not _is_bot_or_403_error(msg)
@@ -1114,21 +1181,43 @@ class YtDlpAdapter:
         base_opts: dict[str, Any],
         capture_logger: _YtdlpCaptureLogger,
         is_cancelled: Callable[[], bool],
+        temp_dir: Path | None = None,
+        cookies_file_hint: str | None = None,
     ) -> tuple[dict[str, Any] | None, str | None]:
-        """Download a single track via ytsearch5: with tv,web and scsearch3: fallbacks."""
+        """Fast-path ytsearch1: (15s timeout) before ytsearch5: and scsearch3: fallbacks."""
         clean_artist = artist.strip()
         search_title = _clean_search_title(title) or title.strip()
         yt_query = f"{clean_artist} - {search_title} audio" if clean_artist else f"{search_title} audio"
-        yt_url = f"ytsearch5:{yt_query}"
         track_opts = self._build_search_track_options(
             orig_index=orig_index,
             playlist_folder=playlist_folder,
             staging_dir=staging_dir,
             base_opts=base_opts,
+            temp_dir=temp_dir,
         )
 
-        yt_reason: str | None = None
         local_fatal = ("ffmpeg", "ffprobe", "permission denied", "no space left", "read-only file system")
+
+        # Phase 1: Fast-path direct ytsearch1: with short 15s timeout
+        fast_entry, fast_reason = self._try_yt_search_client(
+            yt_url=f"ytsearch1:{yt_query}",
+            client_list=["tv", "web_safari"],
+            track_opts=track_opts,
+            track_id=track_id,
+            playlist_id=playlist_id,
+            capture_logger=capture_logger,
+            is_cancelled=is_cancelled,
+            cookies_file_hint=cookies_file_hint,
+            socket_timeout=15,
+        )
+        if fast_entry is not None:
+            return fast_entry, None
+        if any(marker in (fast_reason or "").lower() for marker in local_fatal):
+            return None, fast_reason
+
+        # Phase 2: Deep fallback (ytsearch5: then scsearch3:)
+        yt_url = f"ytsearch5:{yt_query}"
+        yt_reason: str | None = fast_reason
         for client_list in (["android_vr", "ios"], ["tv", "web"]):
             if client_list == ["tv", "web"] and "failed to extract media information" not in (yt_reason or "").lower():
                 break
@@ -1140,6 +1229,7 @@ class YtDlpAdapter:
                 playlist_id=playlist_id,
                 capture_logger=capture_logger,
                 is_cancelled=is_cancelled,
+                cookies_file_hint=cookies_file_hint,
             )
             if entry is not None:
                 return entry, None
@@ -1277,6 +1367,8 @@ class YtDlpAdapter:
             base_opts=base_opts,
             capture_logger=capture_logger,
             is_cancelled=is_cancelled,
+            temp_dir=staging_dir / "temp_downloads",
+            cookies_file_hint=getattr(request, "cookies_file", None),
         )
         if found_entry is not None:
             final_vid = str(found_entry.get("id") or vid)
@@ -1299,6 +1391,187 @@ class YtDlpAdapter:
             TrackResult(track_id=vid, title=title, status="failed", reason=reason, url=url_str),
         )
 
+    def _convert_raw_track_with_ffmpeg(
+        self,
+        *,
+        orig_index: int,
+        title: str,
+        playlist_folder: str,
+        staging_dir: Path,
+        temp_dir: Path,
+        request: DownloadRequest,
+        track_meta: dict[str, Any] | None = None,
+    ) -> str | None:
+        """Convert a staged raw audio stream to the target format under FFMPEG_CONCURRENCY."""
+        raw_dir = temp_dir / f"track_{orig_index}"
+        if not raw_dir.exists():
+            return None
+        ignored_exts = {".jpg", ".jpeg", ".png", ".webp", ".part", ".ytdl", ".txt"}
+        raw_files = [
+            p for p in raw_dir.iterdir()
+            if p.is_file() and p.suffix.lower() not in ignored_exts
+        ]
+        if not raw_files:
+            return None
+        raw_file = raw_files[0]
+        thumb_files = [
+            p for p in raw_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+        ]
+
+        final_dir = staging_dir / playlist_folder
+        final_dir.mkdir(parents=True, exist_ok=True)
+        safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .") or f"Pista_{orig_index}"
+        ext = request.audio_format
+        final_file = final_dir / f"{orig_index:02d} - {safe_title}.{ext}"
+
+        bitrate = "320" if request.quality == "320" else "192"
+        cmd: list[str] = ["ffmpeg", "-y", "-i", str(raw_file)]
+        if thumb_files and ext == "mp3":
+            cmd.extend(["-i", str(thumb_files[0]), "-map", "0:a", "-map", "1:v", "-id3v2_version", "3"])
+        else:
+            cmd.append("-vn")
+
+        if ext == "mp3":
+            cmd.extend(["-c:a", "libmp3lame", "-b:a", f"{bitrate}k"])
+        elif ext == "m4a":
+            cmd.extend(["-c:a", "aac", "-b:a", f"{bitrate}k"])
+        else:
+            cmd.extend(["-c:a", "copy"])
+
+        cmd.extend(["-metadata", f"title={title}", "-metadata", f"track={orig_index}"])
+        meta = track_meta or {}
+        artist = str(meta.get("artist") or meta.get("uploader") or meta.get("channel") or "").strip()
+        album = str(meta.get("album") or playlist_folder or "").strip()
+        raw_date = meta.get("release_year") or meta.get("release_date") or meta.get("upload_date")
+        date_val = str(raw_date).strip()[:4] if raw_date else ""
+        if artist:
+            cmd.extend(["-metadata", f"artist={artist}"])
+        if album:
+            cmd.extend(["-metadata", f"album={album}"])
+        if date_val:
+            cmd.extend(["-metadata", f"date={date_val}"])
+        cmd.append(str(final_file))
+
+        with self._ffmpeg_semaphore:
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+
+        if res.returncode != 0:
+            return f"FFmpeg error (exit {res.returncode})"
+        try:
+            if final_file.exists():
+                raw_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return None
+
+    def _run_cookie_free_pool(
+        self,
+        *,
+        raw_entries: list[Any],
+        request: DownloadRequest,
+        metadata_by_index: dict[int, dict[str, Any]],
+        metadata_by_pos: dict[int, dict[str, Any]],
+        seen_archive_before: set[str],
+        playlist_folder: str,
+        playlist_id: Any,
+        staging_dir: Path,
+        temp_downloads_dir: Path,
+        base_opts: dict[str, Any],
+        is_cancelled: Callable[[], bool],
+    ) -> dict[int, tuple[str, Any, TrackResult]]:
+        """Run network downloads and FFmpeg conversions concurrently in two bounded pools."""
+        results_by_idx: dict[int, tuple[str, Any, TrackResult]] = {}
+        with (
+            ThreadPoolExecutor(max_workers=self._network_workers) as net_pool,
+            ThreadPoolExecutor(max_workers=self._ffmpeg_concurrency) as ff_pool,
+        ):
+            net_futures: dict[Any, int] = {}
+            for idx, entry in enumerate(raw_entries, start=1):
+                if is_cancelled():
+                    raise CancelledDownloadError("Download cancelled by user.")
+                fut = net_pool.submit(
+                    self._process_cookie_free_item,
+                    idx=idx,
+                    entry=entry,
+                    request=request,
+                    metadata_by_index=metadata_by_index,
+                    metadata_by_pos=metadata_by_pos,
+                    seen_archive_before=seen_archive_before,
+                    playlist_folder=playlist_folder,
+                    playlist_id=playlist_id,
+                    staging_dir=staging_dir,
+                    base_opts=base_opts,
+                    capture_logger=_YtdlpCaptureLogger(),
+                    is_cancelled=is_cancelled,
+                )
+                net_futures[fut] = idx
+
+            ff_futures: dict[Any, int] = {}
+            for fut, idx in net_futures.items():
+                outcome, payload, track_result = fut.result()
+                results_by_idx[idx] = (outcome, payload, track_result)
+                if outcome == "downloaded":
+                    orig_index = (
+                        request.selected_tracks[idx - 1]
+                        if request.selected_tracks and idx - 1 < len(request.selected_tracks)
+                        else idx
+                    )
+                    track_meta = metadata_by_index.get(orig_index) or metadata_by_pos.get(idx) or {}
+                    ff_fut = ff_pool.submit(
+                        self._convert_raw_track_with_ffmpeg,
+                        orig_index=orig_index,
+                        title=track_result.title,
+                        playlist_folder=playlist_folder,
+                        staging_dir=staging_dir,
+                        temp_dir=temp_downloads_dir,
+                        request=request,
+                        track_meta=track_meta,
+                    )
+                    ff_futures[ff_fut] = idx
+
+            for ff_fut, idx in ff_futures.items():
+                ff_err = ff_fut.result()
+                if ff_err:
+                    _, _, tr = results_by_idx[idx]
+                    results_by_idx[idx] = (
+                        "failed",
+                        {"id": tr.track_id, "title": tr.title, "reason": ff_err},
+                        TrackResult(
+                            track_id=tr.track_id,
+                            title=tr.title,
+                            status="failed",
+                            reason=ff_err,
+                            url=tr.url,
+                        ),
+                    )
+        return results_by_idx
+
+    @staticmethod
+    def _aggregate_cookie_free_manifest(
+        results_by_idx: dict[int, tuple[str, Any, TrackResult]],
+    ) -> DownloadManifest:
+        """Aggregate indexed worker outcomes into an ordered DownloadManifest."""
+        downloaded: list[str] = []
+        skipped_archive: list[str] = []
+        failed: list[dict[str, str]] = []
+        tracks: list[TrackResult] = []
+        for idx in sorted(results_by_idx):
+            outcome, payload, track_result = results_by_idx[idx]
+            tracks.append(track_result)
+            if outcome == "downloaded":
+                downloaded.append(payload)
+            elif outcome == "skipped":
+                skipped_archive.append(payload)
+            else:
+                failed.append(payload)
+        return DownloadManifest(
+            downloaded=tuple(downloaded),
+            skipped_archive=tuple(skipped_archive),
+            failed=tuple(failed),
+            tracks=tuple(tracks),
+        )
+
     def _download_playlist_cookie_free(
         self,
         *,
@@ -1310,7 +1583,7 @@ class YtDlpAdapter:
         seen_archive_before: set[str],
         is_cancelled: Callable[[], bool],
     ) -> DownloadManifest:
-        """Extract playlist metadata via --flat-playlist and download each track via ytsearch1:/scsearch1:."""
+        """Producer-Consumer: network workers download raw audio to temp_downloads/, FFmpeg pool converts."""
         flat_info, raw_entries, flat_error = self._extract_playlist_entries(
             target_url=target_url,
             request=request,
@@ -1331,17 +1604,11 @@ class YtDlpAdapter:
         raw_pl_title = (flat_info.get("title") if flat_info else None) or "Playlist"
         playlist_folder = clean_track_title(str(raw_pl_title)) or str(raw_pl_title)
 
-        downloaded: list[str] = []
-        skipped_archive: list[str] = []
-        failed: list[dict[str, str]] = []
-        tracks: list[TrackResult] = []
-
-        for idx, entry in enumerate(raw_entries, start=1):
-            if is_cancelled():
-                raise CancelledDownloadError("Download cancelled by user.")
-            outcome, payload, track_result = self._process_cookie_free_item(
-                idx=idx,
-                entry=entry,
+        temp_downloads_dir = staging_dir / "temp_downloads"
+        temp_downloads_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            results_by_idx = self._run_cookie_free_pool(
+                raw_entries=raw_entries,
                 request=request,
                 metadata_by_index=metadata_by_index,
                 metadata_by_pos=metadata_by_pos,
@@ -1349,24 +1616,14 @@ class YtDlpAdapter:
                 playlist_folder=playlist_folder,
                 playlist_id=playlist_id,
                 staging_dir=staging_dir,
+                temp_downloads_dir=temp_downloads_dir,
                 base_opts=base_opts,
-                capture_logger=capture_logger,
                 is_cancelled=is_cancelled,
             )
-            tracks.append(track_result)
-            if outcome == "downloaded":
-                downloaded.append(payload)
-            elif outcome == "skipped":
-                skipped_archive.append(payload)
-            else:
-                failed.append(payload)
+        finally:
+            shutil.rmtree(temp_downloads_dir, ignore_errors=True)
 
-        return DownloadManifest(
-            downloaded=tuple(downloaded),
-            skipped_archive=tuple(skipped_archive),
-            failed=tuple(failed),
-            tracks=tuple(tracks),
-        )
+        return self._aggregate_cookie_free_manifest(results_by_idx)
 
     def _build_ytdlp_options(
         self,
@@ -1611,18 +1868,23 @@ class YtDlpAdapter:
                 or entry.get("url")
                 or (f"https://www.youtube.com/watch?v={entry['id']}" if entry.get("id") else None)
             )
-            tracks.append(
-                {
-                    "index": idx,
-                    "id": entry_id,
-                    "title": clean_track_title(str(entry.get("title") or f"Pista {idx}")) or f"Pista {idx}",
-                    "artist": str(entry.get("artist") or entry.get("uploader") or entry.get("channel") or ""),
-                    "url": entry_url,
-                    "duration": entry.get("duration"),
-                    "thumbnail": entry_thumb,
-                    "thumbnail_url": entry_thumb,
-                }
-            )
+            track_item: dict[str, Any] = {
+                "index": idx,
+                "id": entry_id,
+                "title": clean_track_title(str(entry.get("title") or f"Pista {idx}")) or f"Pista {idx}",
+                "artist": str(entry.get("artist") or entry.get("uploader") or entry.get("channel") or ""),
+                "url": entry_url,
+                "duration": entry.get("duration"),
+                "thumbnail": entry_thumb,
+                "thumbnail_url": entry_thumb,
+            }
+            if entry.get("album"):
+                track_item["album"] = str(entry["album"])
+            if entry.get("release_year") or entry.get("release_date") or entry.get("upload_date"):
+                track_item["release_date"] = str(
+                    entry.get("release_date") or entry.get("upload_date") or entry.get("release_year")
+                )
+            tracks.append(track_item)
         return tracks
 
     def preview(self, url: str, *, refresh: bool = False) -> dict[str, Any]:
@@ -1689,6 +1951,12 @@ class YtDlpAdapter:
             "duration": info.get("duration"),
             "tracks": tracks,
         }
+        if info.get("album"):
+            result["album"] = str(info["album"])
+        if info.get("release_year") or info.get("release_date") or info.get("upload_date"):
+            result["release_date"] = str(
+                info.get("release_date") or info.get("upload_date") or info.get("release_year")
+            )
 
         if cache_enabled:
             self._store_cached_preview(target_url, result)

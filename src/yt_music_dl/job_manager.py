@@ -77,7 +77,7 @@ class CircuitBreaker:
 
     def set_max_workers(self, max_workers: int) -> None:
         with self._lock:
-            self._max_workers = max(1, min(int(max_workers), 3))
+            self._max_workers = max(1, min(int(max_workers), 6))
             self._refresh_cooldown_unlocked()
             if self._state != "OPEN":
                 self._effective_concurrency = self._max_workers
@@ -146,7 +146,9 @@ class JobManager:
         self._staging_root = staging_root
         self._staging_root.mkdir(parents=True, exist_ok=True)
         self._store = store
-        self._max_workers = max(1, min(int(max_workers), 3))
+        self._max_workers = max(1, min(int(max_workers), 6))
+        if hasattr(self._downloader, "network_workers"):
+            self._downloader.network_workers = self._max_workers
 
         self._lock = threading.Lock()
         self._archive_lock = threading.Lock()
@@ -373,11 +375,13 @@ class JobManager:
         }
 
     def set_max_workers(self, max_workers: int) -> int:
-        """Dynamically adjust the active worker concurrency (1 to 3)."""
-        target = max(1, min(int(max_workers), 3))
+        """Dynamically adjust the active worker concurrency (1 to 6)."""
+        target = max(1, min(int(max_workers), 6))
         with self._lock:
             self._max_workers = target
             self._circuit_breaker.set_max_workers(target)
+            if hasattr(self._downloader, "network_workers"):
+                self._downloader.network_workers = target
             if not self._shutdown_called and target > len(self._workers):
                 for idx in range(len(self._workers), target):
                     self._worker_states[idx] = {

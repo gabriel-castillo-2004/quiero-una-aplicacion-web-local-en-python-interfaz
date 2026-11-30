@@ -59,9 +59,9 @@ def create_telemetry_blueprint(*, job_manager: JobManager, fs: FileSystemPort) -
         try:
             workers = int(raw_workers)
         except (TypeError, ValueError):
-            return jsonify({"error": "workers debe ser 1, 2 o 3."}), 400
-        if workers not in {1, 2, 3}:
-            return jsonify({"error": "workers debe ser 1, 2 o 3."}), 400
+            return jsonify({"error": "workers debe ser un entero entre 1 y 6."}), 400
+        if workers not in {1, 2, 3, 4, 5, 6}:
+            return jsonify({"error": "workers debe ser un entero entre 1 y 6."}), 400
         setter = getattr(job_manager, "set_max_workers", None) or getattr(
             job_manager, "set_workers", None
         )
@@ -89,6 +89,8 @@ def create_telemetry_blueprint(*, job_manager: JobManager, fs: FileSystemPort) -
             raw_quality = "192"
         use_brave_cookies = bool(payload.get("use_brave_cookies", False))
         cookies_file = str(payload.get("cookies_file") or "").strip() or None
+        if not cookies_file and bool(payload.get("use_local_cookies", False)):
+            cookies_file = r"C:\Users\Angel laptopJaz\cookies.txt"
 
         retry_fn = getattr(job_manager, "retry_quarantined", None)
         if not callable(retry_fn):

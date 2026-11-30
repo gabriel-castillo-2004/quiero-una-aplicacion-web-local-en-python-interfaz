@@ -237,7 +237,7 @@ def test_ytdlp_adapter_falls_back_to_scsearch1_on_403_and_recovers(
                         {"id": "vid2", "title": "Song 2", "artist": "Artist 2"},
                     ],
                 }
-            if url.startswith("ytsearch5:") and "Song 2" in url:
+            if url.startswith(("ytsearch1:", "ytsearch5:")) and "Song 2" in url:
                 raise RuntimeError("HTTP Error 403: Forbidden")
             if url.startswith("scsearch3:") and "Song 2" in url:
                 return {"_type": "playlist", "entries": [{"id": "sc_vid2", "title": "Song 2"}]}
@@ -266,12 +266,14 @@ def test_ytdlp_adapter_falls_back_to_scsearch1_on_403_and_recovers(
         lambda: False,
     )
 
-    yt_calls = [(u, o) for u, o in calls if u.startswith("ytsearch5:")]
+    yt_fast_calls = [(u, o) for u, o in calls if u.startswith("ytsearch1:")]
+    yt_deep_calls = [(u, o) for u, o in calls if u.startswith("ytsearch5:")]
     sc_calls = [(u, o) for u, o in calls if u.startswith("scsearch3:")]
-    assert len(yt_calls) >= 2
+    assert len(yt_fast_calls) >= 2
+    assert len(yt_deep_calls) >= 1
     assert all(
         o.get("extractor_args") == {"youtube": {"player_client": ["android_vr", "ios"]}}
-        for _, o in yt_calls
+        for _, o in yt_deep_calls
     )
     assert len(sc_calls) == 1
     assert "Artist 2 - Song 2" in sc_calls[0][0]
@@ -301,7 +303,7 @@ def test_ytdlp_adapter_captures_bot_error_reason_when_fallback_also_fails(
                         {"id": "vid2", "title": "Song 2", "artist": "Artist 2"},
                     ],
                 }
-            if url.startswith("ytsearch5:") and "Song 2" in url:
+            if url.startswith(("ytsearch1:", "ytsearch5:")) and "Song 2" in url:
                 raise RuntimeError("Sign in to confirm you're not a bot")
             if url.startswith("scsearch3:") and "Song 2" in url:
                 return {"_type": "playlist", "entries": []}
