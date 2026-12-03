@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 import copy
 import logging
-from pathlib import Path
-from typing import Any, Callable
 import re
 import shutil
 import subprocess
 import threading
 import time
+from collections import OrderedDict
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
-
-FFMPEG_CONCURRENCY = 2
 
 from yt_music_dl.models import (
     ALLOWED_AUDIO_FORMATS,
@@ -27,9 +26,11 @@ from yt_music_dl.models import (
 )
 from yt_music_dl.validation import clean_track_title, normalize_youtube_url
 
+FFMPEG_CONCURRENCY = 2
+
 try:
     from yt_dlp.utils import match_filter_func as _ytdlp_match_filter_func
-except Exception:  # pragma: no cover
+except (ImportError, AttributeError):  # pragma: no cover
     _ytdlp_match_filter_func = None
 
 _YT_SEARCH_MATCH_FILTER_EXPR = "!is_live & duration > 45 & duration < 14400"
@@ -207,6 +208,49 @@ def _clean_ytdlp_error_line(raw: str) -> str:
     return cleaned
 
 
+def _first_track_metadata(request: DownloadRequest) -> dict[str, Any]:
+    """Return the first track_metadata dict from a DownloadRequest, or an empty dict."""
+    metadata = getattr(request, "track_metadata", None)
+    if metadata and isinstance(metadata[0], dict):
+        return metadata[0]
+    return {}
+
+
+def _resolve_orig_index(request: DownloadRequest, idx: int) -> int:
+    """Map a 1-based iteration position to the original selected playlist index."""
+    if request.selected_tracks and idx - 1 < len(request.selected_tracks):
+        return request.selected_tracks[idx - 1]
+    return idx
+
+
+def _resolve_captured_error(
+    capture_logger: _YtdlpCaptureLogger,
+    track_id: str | None,
+    default: str,
+) -> str:
+    """Resolve the best available captured yt-dlp error message for a track."""
+    return (
+        capture_logger.get_error(track_id)
+        or capture_logger.pop_next_error()
+        or capture_logger.last_error
+        or default
+    )
+
+
+def _pick_thumbnail_url(item: dict[str, Any]) -> str | None:
+    """Extract the highest-resolution thumbnail URL from a yt-dlp info/entry dict."""
+    thumbnail = item.get("thumbnail")
+    if not thumbnail and isinstance(item.get("thumbnails"), list) and item["thumbnails"]:
+        thumbnail = item["thumbnails"][-1].get("url")
+    return str(thumbnail) if thumbnail else None
+
+
+def _extract_release_date(item: dict[str, Any]) -> str | None:
+    """Extract a release/upload date or year string from a yt-dlp metadata dict."""
+    raw = item.get("release_date") or item.get("upload_date") or item.get("release_year")
+    return str(raw) if raw else None
+
+
 class _YtdlpCaptureLogger:
     """yt-dlp logger that captures stderr error lines per video ID and sequentially."""
 
@@ -282,7 +326,7 @@ def _check_ytdlp_status() -> dict[str, Any]:
             "path": ytdlp_path,
             "error": None,
         }
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return {
             "available": False,
             "version": None,
@@ -526,12 +570,7 @@ class YtDlpAdapter:
         """Step 4 (ytsearch5) and Step 5 (scsearch5) fallback when direct URL fails."""
         if staging_dir is None:
             return None
-        meta0 = (
-            request.track_metadata[0]
-            if getattr(request, "track_metadata", None)
-            and isinstance(request.track_metadata[0], dict)
-            else {}
-        )
+        meta0 = _first_track_metadata(request)
         title = str(meta0.get("title") or "").strip()
         artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
         track_id = str(meta0.get("id") or "track")
@@ -748,12 +787,7 @@ class YtDlpAdapter:
         opts: dict[str, Any],
     ) -> dict[str, Any]:
         """Build mutable retry/escalation state for _extract_info_with_retries."""
-        meta0 = (
-            request.track_metadata[0]
-            if getattr(request, "track_metadata", None)
-            and isinstance(request.track_metadata[0], dict)
-            else {}
-        )
+        meta0 = _first_track_metadata(request)
         track_label = str(meta0.get("title") or "").strip() or None
         return {
             "current_opts": dict(opts),
@@ -900,11 +934,8 @@ class YtDlpAdapter:
         err_id = str(meta.get("id") or f"track-{orig_index}")
         real_title = str(meta.get("title") or f"Pista {orig_index}")
         track_url = meta.get("url")
-        reason = (
-            capture_logger.get_error(err_id)
-            or capture_logger.pop_next_error()
-            or capture_logger.last_error
-            or "Video unavailable or private"
+        reason = _resolve_captured_error(
+            capture_logger, err_id, "Video unavailable or private"
         )
         can_rescue = (
             classify_error(reason) == "UNAVAILABLE_VIDEO"
@@ -971,11 +1002,7 @@ class YtDlpAdapter:
         tracks: list[TrackResult],
     ) -> None:
         """Process a single playlist entry, rescuing unavailable tracks when possible."""
-        orig_index = (
-            request.selected_tracks[idx - 1]
-            if request.selected_tracks and idx - 1 < len(request.selected_tracks)
-            else idx
-        )
+        orig_index = _resolve_orig_index(request, idx)
         meta = metadata_by_index.get(orig_index) or metadata_by_pos.get(idx) or {}
         if entry is None:
             self._handle_missing_playlist_entry(
@@ -1027,15 +1054,9 @@ class YtDlpAdapter:
         downloaded: list[str] = []
         skipped_archive: list[str] = []
         tracks: list[TrackResult] = []
-
-        metadata_by_index: dict[int, dict[str, Any]] = {}
-        metadata_by_pos: dict[int, dict[str, Any]] = {}
-        for pos, meta in enumerate(request.track_metadata, start=1):
-            if isinstance(meta, dict):
-                metadata_by_pos[pos] = meta
-                raw_idx = meta.get("index")
-                if isinstance(raw_idx, int):
-                    metadata_by_index[raw_idx] = meta
+        metadata_by_index, metadata_by_pos = self._build_metadata_lookups(
+            request.track_metadata
+        )
 
         entries = info.get("entries") if isinstance(info, dict) else None
         if entries is not None:
@@ -1333,20 +1354,13 @@ class YtDlpAdapter:
             track_opts["outtmpl"] = str(staging_dir / "Sencillos" / "%(title)s.%(ext)s")
         return track_opts
 
-    def _try_yt_search_client(
-        self,
-        *,
-        yt_url: str,
-        client_list: list[str] | None,
+    @staticmethod
+    def _apply_player_client_opts(
         track_opts: dict[str, Any],
-        track_id: str,
-        playlist_id: Any,
-        capture_logger: _YtdlpCaptureLogger,
-        is_cancelled: Callable[[], bool],
-        cookies_file_hint: str | None = None,
-        socket_timeout: float | None = None,
-        allow_cookies_retry: bool = False,
-    ) -> tuple[dict[str, Any] | None, str | None]:
+        client_list: list[str] | None,
+        socket_timeout: float | None,
+    ) -> dict[str, Any]:
+        """Return a copy of track_opts configured for a specific player_client list."""
         attempt_opts = dict(track_opts)
         if client_list is not None:
             attempt_opts["extractor_args"] = {"youtube": {"player_client": client_list}}
@@ -1367,6 +1381,24 @@ class YtDlpAdapter:
         attempt_opts["match_filter"] = _build_yt_search_match_filter()
         if socket_timeout is not None:
             attempt_opts["socket_timeout"] = socket_timeout
+        return attempt_opts
+
+    def _try_yt_search_client(
+        self,
+        *,
+        yt_url: str,
+        client_list: list[str] | None,
+        track_opts: dict[str, Any],
+        track_id: str,
+        playlist_id: Any,
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+        cookies_file_hint: str | None = None,
+        socket_timeout: float | None = None,
+        allow_cookies_retry: bool = False,
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Execute a single ytsearch client attempt with optional cookies and transient retries."""
+        attempt_opts = self._apply_player_client_opts(track_opts, client_list, socket_timeout)
         attempt = 0
         tried_cookies_file = bool(attempt_opts.get("cookiefile"))
         while True:
@@ -1379,11 +1411,8 @@ class YtDlpAdapter:
                 entry = self._extract_first_search_entry(yt_info, playlist_id)
                 if entry is not None:
                     return entry, None
-                reason = (
-                    capture_logger.get_error(track_id)
-                    or capture_logger.pop_next_error()
-                    or capture_logger.last_error
-                    or "Video unavailable"
+                reason = _resolve_captured_error(
+                    capture_logger, track_id, "Video unavailable"
                 )
                 if allow_cookies_retry and not tried_cookies_file and _is_age_or_unavailable_error(reason):
                     cookies_path = resolve_cookies_file(cookies_file_hint)
@@ -1394,7 +1423,7 @@ class YtDlpAdapter:
                 return None, reason
             except (CancelledDownloadError, StalledDownloadError):
                 raise
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 msg = str(exc)
                 if allow_cookies_retry and not tried_cookies_file and _is_age_or_unavailable_error(msg):
                     cookies_path = resolve_cookies_file(cookies_file_hint)
@@ -1437,7 +1466,7 @@ class YtDlpAdapter:
             return self._extract_first_search_entry(sc_info, playlist_id)
         except (CancelledDownloadError, StalledDownloadError):
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.debug("SoundCloud fallback failed for %s: %s", sc_url, exc)
             return None
 
@@ -1642,11 +1671,7 @@ class YtDlpAdapter:
         capture_logger: _YtdlpCaptureLogger,
         is_cancelled: Callable[[], bool],
     ) -> tuple[str, Any, TrackResult]:
-        orig_index = (
-            request.selected_tracks[idx - 1]
-            if request.selected_tracks and idx - 1 < len(request.selected_tracks)
-            else idx
-        )
+        orig_index = _resolve_orig_index(request, idx)
         meta = metadata_by_index.get(orig_index) or metadata_by_pos.get(idx) or {}
         entry_dict = entry if isinstance(entry, dict) else {}
 
@@ -1669,11 +1694,8 @@ class YtDlpAdapter:
             return "skipped", vid, TrackResult(track_id=vid, title=title, status="skipped", url=url_str)
 
         if not title or title.startswith("Pista "):
-            reason = (
-                capture_logger.get_error(vid)
-                or capture_logger.pop_next_error()
-                or capture_logger.last_error
-                or "Video unavailable or private"
+            reason = _resolve_captured_error(
+                capture_logger, vid, "Video unavailable or private"
             )
             return (
                 "failed",
@@ -1716,40 +1738,39 @@ class YtDlpAdapter:
             TrackResult(track_id=vid, title=title, status="failed", reason=reason, url=url_str),
         )
 
-    def _convert_raw_track_with_ffmpeg(
-        self,
-        *,
-        orig_index: int,
-        title: str,
-        playlist_folder: str,
-        staging_dir: Path,
-        temp_dir: Path,
-        request: DownloadRequest,
-        track_meta: dict[str, Any] | None = None,
-    ) -> str | None:
-        """Convert a staged raw audio stream to the target format under FFMPEG_CONCURRENCY."""
-        raw_dir = temp_dir / f"track_{orig_index}"
+    @staticmethod
+    def _find_staged_track_files(raw_dir: Path) -> tuple[Path | None, list[Path]]:
+        """Locate the primary raw audio file and any thumbnail images in raw_dir."""
         if not raw_dir.exists():
-            return None
+            return None, []
         ignored_exts = {".jpg", ".jpeg", ".png", ".webp", ".part", ".ytdl", ".txt"}
+        thumb_exts = {".jpg", ".jpeg", ".png", ".webp"}
         raw_files = [
             p for p in raw_dir.iterdir()
             if p.is_file() and p.suffix.lower() not in ignored_exts
         ]
         if not raw_files:
-            return None
-        raw_file = raw_files[0]
+            return None, []
         thumb_files = [
             p for p in raw_dir.iterdir()
-            if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+            if p.is_file() and p.suffix.lower() in thumb_exts
         ]
+        return raw_files[0], thumb_files
 
-        final_dir = staging_dir / playlist_folder
-        final_dir.mkdir(parents=True, exist_ok=True)
-        safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .") or f"Pista_{orig_index}"
+    @staticmethod
+    def _build_ffmpeg_convert_cmd(
+        *,
+        raw_file: Path,
+        thumb_files: list[Path],
+        final_file: Path,
+        orig_index: int,
+        title: str,
+        playlist_folder: str,
+        request: DownloadRequest,
+        track_meta: dict[str, Any] | None,
+    ) -> list[str]:
+        """Build the ffmpeg CLI argument list for converting a raw track."""
         ext = request.audio_format
-        final_file = final_dir / f"{orig_index:02d} - {safe_title}.{ext}"
-
         bitrate = "320" if request.quality == "320" else "192"
         cmd: list[str] = ["ffmpeg", "-y", "-i", str(raw_file)]
         if thumb_files and ext == "mp3":
@@ -1768,8 +1789,8 @@ class YtDlpAdapter:
         meta = track_meta or {}
         artist = str(meta.get("artist") or meta.get("uploader") or meta.get("channel") or "").strip()
         album = str(meta.get("album") or playlist_folder or "").strip()
-        raw_date = meta.get("release_year") or meta.get("release_date") or meta.get("upload_date")
-        date_val = str(raw_date).strip()[:4] if raw_date else ""
+        raw_date = _extract_release_date(meta)
+        date_val = raw_date.strip()[:4] if raw_date else ""
         if artist:
             cmd.extend(["-metadata", f"artist={artist}"])
         if album:
@@ -1777,6 +1798,38 @@ class YtDlpAdapter:
         if date_val:
             cmd.extend(["-metadata", f"date={date_val}"])
         cmd.append(str(final_file))
+        return cmd
+
+    def _convert_raw_track_with_ffmpeg(
+        self,
+        *,
+        orig_index: int,
+        title: str,
+        playlist_folder: str,
+        staging_dir: Path,
+        temp_dir: Path,
+        request: DownloadRequest,
+        track_meta: dict[str, Any] | None = None,
+    ) -> str | None:
+        """Convert a staged raw audio stream to the target format under FFMPEG_CONCURRENCY."""
+        raw_file, thumb_files = self._find_staged_track_files(temp_dir / f"track_{orig_index}")
+        if raw_file is None:
+            return None
+
+        final_dir = staging_dir / playlist_folder
+        final_dir.mkdir(parents=True, exist_ok=True)
+        safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .") or f"Pista_{orig_index}"
+        final_file = final_dir / f"{orig_index:02d} - {safe_title}.{request.audio_format}"
+        cmd = self._build_ffmpeg_convert_cmd(
+            raw_file=raw_file,
+            thumb_files=thumb_files,
+            final_file=final_file,
+            orig_index=orig_index,
+            title=title,
+            playlist_folder=playlist_folder,
+            request=request,
+            track_meta=track_meta,
+        )
 
         with self._ffmpeg_semaphore:
             res = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -1837,11 +1890,7 @@ class YtDlpAdapter:
                 outcome, payload, track_result = fut.result()
                 results_by_idx[idx] = (outcome, payload, track_result)
                 if outcome == "downloaded":
-                    orig_index = (
-                        request.selected_tracks[idx - 1]
-                        if request.selected_tracks and idx - 1 < len(request.selected_tracks)
-                        else idx
-                    )
+                    orig_index = _resolve_orig_index(request, idx)
                     track_meta = metadata_by_index.get(orig_index) or metadata_by_pos.get(idx) or {}
                     ff_fut = ff_pool.submit(
                         self._convert_raw_track_with_ffmpeg,
@@ -2009,7 +2058,7 @@ class YtDlpAdapter:
         capture_logger: _YtdlpCaptureLogger,
         is_cancelled: Callable[[], bool],
     ) -> DownloadManifest | None:
-        meta0 = request.track_metadata[0] if request.track_metadata and isinstance(request.track_metadata[0], dict) else {}
+        meta0 = _first_track_metadata(request)
         title = str(meta0.get("title") or "").strip()
         artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
         vid = str(meta0.get("id") or "track")
@@ -2164,16 +2213,10 @@ class YtDlpAdapter:
 
     @staticmethod
     def _extract_preview_thumbnail(info: dict[str, Any], entries: list[Any]) -> str | None:
-        thumbnail = info.get("thumbnail")
-        if not thumbnail and isinstance(info.get("thumbnails"), list) and info["thumbnails"]:
-            thumbnail = info["thumbnails"][-1].get("url")
-        if not thumbnail and entries:
-            first = entries[0]
-            if isinstance(first, dict):
-                thumbnail = first.get("thumbnail")
-                if not thumbnail and isinstance(first.get("thumbnails"), list) and first["thumbnails"]:
-                    thumbnail = first["thumbnails"][-1].get("url")
-        return str(thumbnail) if thumbnail else None
+        thumbnail = _pick_thumbnail_url(info)
+        if not thumbnail and entries and isinstance(entries[0], dict):
+            thumbnail = _pick_thumbnail_url(entries[0])
+        return thumbnail
 
     @staticmethod
     def _build_preview_tracks(entries: list[Any]) -> list[dict[str, Any]]:
@@ -2181,13 +2224,7 @@ class YtDlpAdapter:
         for idx, entry in enumerate(entries, start=1):
             if not isinstance(entry, dict):
                 continue
-            entry_thumb = entry.get("thumbnail")
-            if (
-                not entry_thumb
-                and isinstance(entry.get("thumbnails"), list)
-                and entry["thumbnails"]
-            ):
-                entry_thumb = entry["thumbnails"][-1].get("url")
+            entry_thumb = _pick_thumbnail_url(entry)
             entry_id = entry.get("id") or f"track-{idx}"
             entry_url = (
                 entry.get("webpage_url")
@@ -2206,12 +2243,38 @@ class YtDlpAdapter:
             }
             if entry.get("album"):
                 track_item["album"] = str(entry["album"])
-            if entry.get("release_year") or entry.get("release_date") or entry.get("upload_date"):
-                track_item["release_date"] = str(
-                    entry.get("release_date") or entry.get("upload_date") or entry.get("release_year")
-                )
+            release_date = _extract_release_date(entry)
+            if release_date:
+                track_item["release_date"] = release_date
             tracks.append(track_item)
         return tracks
+
+    @staticmethod
+    def _extract_preview_summary(
+        info: dict[str, Any],
+        entries: list[Any],
+        is_playlist: bool,
+    ) -> tuple[int, str, str]:
+        """Extract (track_count, title, author) for a preview payload."""
+        if is_playlist:
+            track_count = int(info.get("playlist_count") or len(entries))
+            title = clean_track_title(str(info.get("title") or "Playlist de YouTube")) or "Playlist de YouTube"
+            author = str(
+                info.get("uploader")
+                or info.get("channel")
+                or info.get("playlist_uploader")
+                or "YouTube"
+            )
+            return track_count, title, author
+
+        title = clean_track_title(str(info.get("title") or "Pista de YouTube")) or "Pista de YouTube"
+        author = str(
+            info.get("uploader")
+            or info.get("channel")
+            or info.get("artist")
+            or "YouTube"
+        )
+        return 1, title, author
 
     def preview(self, url: str, *, refresh: bool = False) -> dict[str, Any]:
         """Extract metadata for a YouTube video or playlist without downloading.
@@ -2241,26 +2304,7 @@ class YtDlpAdapter:
         entries_raw = info.get("entries")
         is_playlist = info.get("_type") == "playlist" or entries_raw is not None
         entries = [e for e in entries_raw if e is not None] if entries_raw is not None else []
-
-        if is_playlist:
-            track_count = int(info.get("playlist_count") or len(entries))
-            title = clean_track_title(str(info.get("title") or "Playlist de YouTube")) or "Playlist de YouTube"
-            author = str(
-                info.get("uploader")
-                or info.get("channel")
-                or info.get("playlist_uploader")
-                or "YouTube"
-            )
-        else:
-            track_count = 1
-            title = clean_track_title(str(info.get("title") or "Pista de YouTube")) or "Pista de YouTube"
-            author = str(
-                info.get("uploader")
-                or info.get("channel")
-                or info.get("artist")
-                or "YouTube"
-            )
-
+        track_count, title, author = self._extract_preview_summary(info, entries, is_playlist)
         thumbnail = self._extract_preview_thumbnail(info, entries)
         tracks = self._build_preview_tracks(entries) if is_playlist else []
 
@@ -2279,10 +2323,9 @@ class YtDlpAdapter:
         }
         if info.get("album"):
             result["album"] = str(info["album"])
-        if info.get("release_year") or info.get("release_date") or info.get("upload_date"):
-            result["release_date"] = str(
-                info.get("release_date") or info.get("upload_date") or info.get("release_year")
-            )
+        release_date = _extract_release_date(info)
+        if release_date:
+            result["release_date"] = release_date
 
         if cache_enabled:
             self._store_cached_preview(target_url, result)
@@ -2329,7 +2372,7 @@ class YtDlpAdapter:
                     search_info = ydl.extract_info(search_url, download=True)
             except CancelledDownloadError:
                 raise
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 if (
                     use_cookies
                     and attempt_opts.get("cookiesfrombrowser") is not None
@@ -2346,15 +2389,7 @@ class YtDlpAdapter:
                 return None
             if playlist_id and search_info.get("id") == playlist_id:
                 return None
-            search_entries = search_info.get("entries")
-            if isinstance(search_entries, list):
-                for item in search_entries:
-                    if isinstance(item, dict):
-                        return item
-                return None
-            if search_info.get("id"):
-                return search_info
-            return None
+            return self._extract_first_search_entry(search_info, playlist_id)
         return None
 
     @staticmethod
