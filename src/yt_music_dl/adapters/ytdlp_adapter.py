@@ -422,6 +422,24 @@ def _build_postprocessors(audio_format: str, quality: str) -> list[dict[str, Any
     return postprocessors
 
 
+def _apply_optional_ytdlp_options(
+    opts: dict[str, Any],
+    request: DownloadRequest,
+    logger: Any,
+) -> None:
+    """Attach optional logger, playlist selection, loudness, and cookie settings."""
+    if logger is not None:
+        opts["logger"] = logger
+    if request.is_playlist and request.selected_tracks:
+        opts["playlist_items"] = ",".join(str(idx) for idx in request.selected_tracks)
+    if getattr(request, "normalize", False) and request.audio_format in {"mp3", "m4a"}:
+        opts["postprocessor_args"] = {"extractaudio": ["-af", "loudnorm"]}
+    if getattr(request, "cookies_file", None):
+        resolved_cookies = resolve_cookies_file(request.cookies_file)
+        if resolved_cookies:
+            opts["cookiefile"] = resolved_cookies
+
+
 def build_ytdlp_options(
     *,
     request: DownloadRequest,
@@ -457,16 +475,7 @@ def build_ytdlp_options(
             else {"youtube": {"player_client": ["android_vr", "ios"]}}
         ),
     }
-    if logger is not None:
-        opts["logger"] = logger
-    if request.is_playlist and request.selected_tracks:
-        opts["playlist_items"] = ",".join(str(idx) for idx in request.selected_tracks)
-    if getattr(request, "normalize", False) and request.audio_format in {"mp3", "m4a"}:
-        opts["postprocessor_args"] = {"extractaudio": ["-af", "loudnorm"]}
-    if getattr(request, "cookies_file", None):
-        resolved_cookies = resolve_cookies_file(request.cookies_file)
-        if resolved_cookies:
-            opts["cookiefile"] = resolved_cookies
+    _apply_optional_ytdlp_options(opts, request, logger)
     return opts
 
 
@@ -2100,21 +2109,76 @@ class YtDlpAdapter:
             )
         raise FatalDownloadError(err_reason or "Video unavailable")
 
-    def download(
+    def _execute_download_strategy(
         self,
+        *,
+        target_url: str,
+        request: DownloadRequest,
+        staging_dir: Path,
+        opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        seen_archive_before: set[str],
+        state: dict[str, Any],
+        stalled_flag: threading.Event,
+        on_progress: Callable[[ProgressSnapshot], None],
+        is_cancelled: Callable[[], bool],
+        failed: list[dict[str, str]],
+    ) -> tuple[DownloadManifest | None, Any]:
+        """Run cookie-free playlist, single YT Music track, or standard extraction."""
+        if self._should_use_cookie_free_playlist(request, target_url):
+            return (
+                self._download_playlist_cookie_free(
+                    target_url=target_url,
+                    request=request,
+                    staging_dir=staging_dir,
+                    base_opts=opts,
+                    capture_logger=capture_logger,
+                    seen_archive_before=seen_archive_before,
+                    is_cancelled=is_cancelled,
+                ),
+                None,
+            )
+
+        if "music.youtube.com" in target_url.lower():
+            ytm_manifest = self._download_single_ytmusic_track(
+                target_url=target_url,
+                request=request,
+                staging_dir=staging_dir,
+                opts=opts,
+                capture_logger=capture_logger,
+                is_cancelled=is_cancelled,
+            )
+            if ytm_manifest is not None:
+                return ytm_manifest, None
+
+        info = self._extract_info_with_retries(
+            target_url=target_url,
+            request=request,
+            opts=opts,
+            capture_logger=capture_logger,
+            stalled_flag=stalled_flag,
+            touch_heartbeat=lambda: self._touch_heartbeat(state),
+            is_cancelled=is_cancelled,
+            failed=failed,
+            on_progress=on_progress,
+            staging_dir=staging_dir,
+        )
+        return None, info
+
+    def _prepare_download_context(
+        self,
+        *,
         request: DownloadRequest,
         staging_dir: Path,
         archive_path: Path,
         on_progress: Callable[[ProgressSnapshot], None],
         is_cancelled: Callable[[], bool],
-    ) -> DownloadManifest:
-        failed: list[dict[str, str]] = []
-        seen_archive_before = self._read_archive_ids(archive_path)
+    ) -> dict[str, Any]:
+        """Initialize download state, capture logger, yt-dlp opts, and watchdog."""
         state = self._init_download_state()
         stalled_flag = threading.Event()
         stop_watchdog = threading.Event()
         capture_logger = _YtdlpCaptureLogger()
-
         opts = self._build_ytdlp_options(
             request=request,
             staging_dir=staging_dir,
@@ -2125,7 +2189,6 @@ class YtDlpAdapter:
             on_progress=on_progress,
             is_cancelled=is_cancelled,
         )
-        target_url = normalize_youtube_url(request.url)
         self._start_watchdog(
             state=state,
             stalled_flag=stalled_flag,
@@ -2133,45 +2196,42 @@ class YtDlpAdapter:
             on_progress=on_progress,
             is_cancelled=is_cancelled,
         )
+        return {
+            "state": state,
+            "stalled_flag": stalled_flag,
+            "stop_watchdog": stop_watchdog,
+            "capture_logger": capture_logger,
+            "opts": opts,
+            "target_url": normalize_youtube_url(request.url),
+        }
 
+    def download(
+        self,
+        request: DownloadRequest,
+        staging_dir: Path,
+        archive_path: Path,
+        on_progress: Callable[[ProgressSnapshot], None],
+        is_cancelled: Callable[[], bool],
+    ) -> DownloadManifest:
+        """Download a single track or playlist into ``staging_dir``."""
+        failed: list[dict[str, str]] = []
+        seen_archive_before = self._read_archive_ids(archive_path)
+        ctx = self._prepare_download_context(
+            request=request, staging_dir=staging_dir, archive_path=archive_path,
+            on_progress=on_progress, is_cancelled=is_cancelled,
+        )
         try:
-            if self._should_use_cookie_free_playlist(request, target_url):
-                return self._download_playlist_cookie_free(
-                    target_url=target_url,
-                    request=request,
-                    staging_dir=staging_dir,
-                    base_opts=opts,
-                    capture_logger=capture_logger,
-                    seen_archive_before=seen_archive_before,
-                    is_cancelled=is_cancelled,
-                )
-
-            if "music.youtube.com" in target_url.lower():
-                ytm_manifest = self._download_single_ytmusic_track(
-                    target_url=target_url,
-                    request=request,
-                    staging_dir=staging_dir,
-                    opts=opts,
-                    capture_logger=capture_logger,
-                    is_cancelled=is_cancelled,
-                )
-                if ytm_manifest is not None:
-                    return ytm_manifest
-
-            info = self._extract_info_with_retries(
-                target_url=target_url,
-                request=request,
-                opts=opts,
-                capture_logger=capture_logger,
-                stalled_flag=stalled_flag,
-                touch_heartbeat=lambda: self._touch_heartbeat(state),
-                is_cancelled=is_cancelled,
-                failed=failed,
-                on_progress=on_progress,
-                staging_dir=staging_dir,
+            early_manifest, info = self._execute_download_strategy(
+                target_url=ctx["target_url"], request=request, staging_dir=staging_dir,
+                opts=ctx["opts"], capture_logger=ctx["capture_logger"],
+                seen_archive_before=seen_archive_before, state=ctx["state"],
+                stalled_flag=ctx["stalled_flag"], on_progress=on_progress,
+                is_cancelled=is_cancelled, failed=failed,
             )
+            if early_manifest is not None:
+                return early_manifest
         finally:
-            stop_watchdog.set()
+            ctx["stop_watchdog"].set()
 
         if is_cancelled():
             raise CancelledDownloadError("Download cancelled by user.")
@@ -2179,14 +2239,9 @@ class YtDlpAdapter:
             raise FatalDownloadError("Failed to extract media information.")
 
         return self._build_manifest_from_info(
-            info=info,
-            request=request,
-            capture_logger=capture_logger,
-            seen_archive_before=seen_archive_before,
-            staging_dir=staging_dir,
-            base_opts=opts,
-            is_cancelled=is_cancelled,
-            failed=failed,
+            info=info, request=request, capture_logger=ctx["capture_logger"],
+            seen_archive_before=seen_archive_before, staging_dir=staging_dir,
+            base_opts=ctx["opts"], is_cancelled=is_cancelled, failed=failed,
         )
 
     def _get_cached_preview(self, target_url: str) -> dict[str, Any] | None:
@@ -2276,31 +2331,8 @@ class YtDlpAdapter:
         )
         return 1, title, author
 
-    def preview(self, url: str, *, refresh: bool = False) -> dict[str, Any]:
-        """Extract metadata for a YouTube video or playlist without downloading.
-
-        Results are cached in memory for ``preview_cache_ttl`` seconds (up to
-        ``preview_cache_max_entries`` entries) unless ``refresh=True`` is passed.
-        """
-        target_url = normalize_youtube_url(url)
-        cache_enabled = self._preview_cache_ttl > 0 and self._preview_cache_max_entries > 0
-        if cache_enabled and not refresh:
-            cached = self._get_cached_preview(target_url)
-            if cached is not None:
-                return cached
-
-        opts: dict[str, Any] = {
-            "quiet": True,
-            "no_warnings": True,
-            "extract_flat": "in_playlist",
-            "skip_download": True,
-        }
-        with self._ydl_factory(opts) as ydl:
-            info = ydl.extract_info(target_url, download=False)
-
-        if not isinstance(info, dict):
-            raise FatalDownloadError("No se pudieron obtener metadatos de la URL.")
-
+    def _build_preview_payload(self, info: dict[str, Any]) -> dict[str, Any]:
+        """Build the normalized preview response dictionary from yt-dlp info."""
         entries_raw = info.get("entries")
         is_playlist = info.get("_type") == "playlist" or entries_raw is not None
         entries = [e for e in entries_raw if e is not None] if entries_raw is not None else []
@@ -2326,10 +2358,60 @@ class YtDlpAdapter:
         release_date = _extract_release_date(info)
         if release_date:
             result["release_date"] = release_date
+        return result
 
+    def preview(self, url: str, *, refresh: bool = False) -> dict[str, Any]:
+        """Extract metadata for a YouTube video or playlist without downloading.
+
+        Results are cached in memory for ``preview_cache_ttl`` seconds (up to
+        ``preview_cache_max_entries`` entries) unless ``refresh=True`` is passed.
+        """
+        target_url = normalize_youtube_url(url)
+        cache_enabled = self._preview_cache_ttl > 0 and self._preview_cache_max_entries > 0
+        if cache_enabled and not refresh:
+            cached = self._get_cached_preview(target_url)
+            if cached is not None:
+                return cached
+
+        opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": "in_playlist",
+            "skip_download": True,
+        }
+        with self._ydl_factory(opts) as ydl:
+            info = ydl.extract_info(target_url, download=False)
+
+        if not isinstance(info, dict):
+            raise FatalDownloadError("No se pudieron obtener metadatos de la URL.")
+
+        result = self._build_preview_payload(info)
         if cache_enabled:
             self._store_cached_preview(target_url, result)
         return result
+
+    @staticmethod
+    def _build_rescue_search_opts(
+        *,
+        staging_dir: Path,
+        playlist_folder: str,
+        orig_index: int,
+        base_opts: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Build yt-dlp options for rescuing an unavailable track via ytsearch5:."""
+        search_opts = {
+            k: v
+            for k, v in base_opts.items()
+            if k not in {"playlist_items", "ignoreerrors"}
+        }
+        search_opts["noplaylist"] = True
+        search_opts["ignoreerrors"] = True
+        search_opts["max_downloads"] = 1
+        search_opts["match_filter"] = _build_yt_search_match_filter()
+        search_opts["outtmpl"] = str(
+            staging_dir / playlist_folder / f"{orig_index:02d} - %(title)s.%(ext)s"
+        )
+        return search_opts
 
     def _rescue_unavailable_track(
         self,
@@ -2349,18 +2431,11 @@ class YtDlpAdapter:
         search_title = _clean_search_title(real_title) or real_title.strip()
         query = f"{artist} - {search_title} audio" if artist else f"{search_title} audio"
         search_url = f"ytsearch5:{query}"
-
-        search_opts = {
-            k: v
-            for k, v in base_opts.items()
-            if k not in {"playlist_items", "ignoreerrors"}
-        }
-        search_opts["noplaylist"] = True
-        search_opts["ignoreerrors"] = True
-        search_opts["max_downloads"] = 1
-        search_opts["match_filter"] = _build_yt_search_match_filter()
-        search_opts["outtmpl"] = str(
-            staging_dir / playlist_folder / f"{orig_index:02d} - %(title)s.%(ext)s"
+        search_opts = self._build_rescue_search_opts(
+            staging_dir=staging_dir,
+            playlist_folder=playlist_folder,
+            orig_index=orig_index,
+            base_opts=base_opts,
         )
 
         for use_cookies in (True, False):
