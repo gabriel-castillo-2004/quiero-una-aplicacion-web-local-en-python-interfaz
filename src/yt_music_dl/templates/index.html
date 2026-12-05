@@ -75,16 +75,16 @@
       </div>
     </div>
 
-    <nav class="view-tabs" aria-label="Secciones principales">
-      <button id="tab-downloader" type="button" class="view-tab is-active" aria-selected="true">
+    <nav class="view-tabs" role="tablist" aria-label="Secciones principales">
+      <button id="tab-downloader" type="button" class="view-tab is-active" role="tab" aria-selected="true" aria-controls="downloader-workspace">
         <span>Descargas</span>
         <span id="active-downloads-badge" class="badge" hidden>0</span>
       </button>
-      <button id="tab-library" type="button" class="view-tab" aria-selected="false">
+      <button id="tab-library" type="button" class="view-tab" role="tab" aria-selected="false" aria-controls="library-card">
         <span>Biblioteca</span>
         <span id="library-count-badge" class="badge">0</span>
       </button>
-      <button id="tab-telemetry" type="button" class="view-tab" aria-selected="false">Telemetría</button>
+      <button id="tab-telemetry" type="button" class="view-tab" role="tab" aria-selected="false" aria-controls="telemetry-card">Telemetría</button>
     </nav>
 
     <div id="downloader-workspace" class="downloader-workspace">
@@ -160,7 +160,7 @@
             <select id="concurrency-select" name="concurrency">
               <option value="1">1 worker simultáneo</option>
               <option value="2" selected>2 workers simultáneos</option>
-              <option value="3" selected>3 workers simultáneos</option>
+              <option value="3">3 workers simultáneos</option>
               <option value="4">4 workers simultáneos</option>
               <option value="5">5 workers simultáneos</option>
               <option value="6">6 workers simultáneos</option>
@@ -193,7 +193,7 @@
             id="cookies-file-input"
             name="cookies_file"
             type="text"
-            placeholder="Autodetección: C:\Users\Angel laptopJaz\cookies.txt o ./cookies.txt"
+            placeholder="Autodetección: ~/cookies.txt o ./cookies.txt"
           />
         </label>
 
@@ -242,11 +242,11 @@
       <ul id="queued-playlists-list" class="queued-playlists-list" aria-label="Playlists en cola"></ul>
       <div id="live-queue-toolbar" class="live-queue-toolbar" hidden>
         <div id="live-queue-filters" class="live-queue-filters" role="tablist" aria-label="Filtros de cola de descargas">
-          <button type="button" class="queue-filter-btn is-active" data-queue-filter="all">Todas (0)</button>
-          <button type="button" class="queue-filter-btn" data-queue-filter="active">Activas (0)</button>
-          <button type="button" class="queue-filter-btn" data-queue-filter="queued">En cola (0)</button>
-          <button type="button" class="queue-filter-btn" data-queue-filter="completed">Completadas (0)</button>
-          <button type="button" class="queue-filter-btn" data-queue-filter="failed">Errores (0)</button>
+          <button type="button" class="queue-filter-btn is-active" role="tab" aria-selected="true" data-queue-filter="all">Todas (0)</button>
+          <button type="button" class="queue-filter-btn" role="tab" aria-selected="false" data-queue-filter="active">Activas (0)</button>
+          <button type="button" class="queue-filter-btn" role="tab" aria-selected="false" data-queue-filter="queued">En cola (0)</button>
+          <button type="button" class="queue-filter-btn" role="tab" aria-selected="false" data-queue-filter="completed">Completadas (0)</button>
+          <button type="button" class="queue-filter-btn" role="tab" aria-selected="false" data-queue-filter="failed">Errores (0)</button>
         </div>
         <div class="live-queue-actions">
           <button id="retry-failed-tracks-btn" type="button" class="btn-secondary btn-xs" hidden>Reintentar fallidas</button>
@@ -431,9 +431,9 @@
         <summary>Live Log — Consola de eventos en vivo</summary>
         <div class="live-log-toolbar">
           <div id="live-log-filters" class="live-queue-filters" role="tablist" aria-label="Filtros de Live Log">
-            <button type="button" class="queue-filter-btn is-active" data-log-filter="all">Todos</button>
-            <button type="button" class="queue-filter-btn" data-log-filter="error">Errores</button>
-            <button type="button" class="queue-filter-btn" data-log-filter="warning">Advertencias</button>
+            <button type="button" class="queue-filter-btn is-active" role="tab" aria-selected="true" data-log-filter="all">Todos</button>
+            <button type="button" class="queue-filter-btn" role="tab" aria-selected="false" data-log-filter="error">Errores</button>
+            <button type="button" class="queue-filter-btn" role="tab" aria-selected="false" data-log-filter="warning">Advertencias</button>
           </div>
           <button id="copy-live-log-btn" type="button" class="btn-secondary btn-xs">Copiar log</button>
         </div>
