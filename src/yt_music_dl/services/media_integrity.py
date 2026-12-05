@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 from yt_music_dl.ports import PersistencePort
+
+_LOGGER = logging.getLogger(__name__)
 
 VALID_AUDIO_EXTENSIONS: frozenset[str] = frozenset(
     {".mp3", ".m4a", ".opus", ".ogg", ".wav", ".flac", ".aac", ".webm", ".mp4"}
@@ -31,7 +34,8 @@ def has_valid_audio_header(file_path: Path) -> bool:
     try:
         with file_path.open("rb") as fh:
             head = fh.read(16)
-    except OSError:
+    except OSError as exc:
+        _LOGGER.debug("No se pudo leer encabezado de %s: %s", file_path, exc)
         return False
     if not head:
         return False
@@ -63,6 +67,26 @@ class MediaIntegrityService:
     def __init__(self, *, min_bytes: int = 1) -> None:
         self.min_bytes = max(1, int(min_bytes))
 
+    def _inspect_failure_reason(self, file_path: Path, ext: str, size: int) -> str:
+        """Return a human-readable failure reason or empty string when valid."""
+        if ext not in VALID_AUDIO_EXTENSIONS:
+            return f"Extensión de audio inválida: {ext or '(sin extensión)'}"
+        if size < self.min_bytes:
+            return f"Archivo vacío o incompleto ({size} bytes)."
+        if not has_valid_audio_header(file_path):
+            return f"Encabezado de audio corrupto o inválido ({ext})."
+        return ""
+
+    @staticmethod
+    def _remove_corrupt_file(file_path: Path) -> bool:
+        """Delete a corrupt audio file from disk, returning True on success."""
+        try:
+            file_path.unlink(missing_ok=True)
+            return True
+        except OSError as exc:
+            _LOGGER.warning("No se pudo eliminar archivo corrupto %s: %s", file_path, exc)
+            return False
+
     def verify_track(
         self,
         file_path: Path,
@@ -91,22 +115,9 @@ class MediaIntegrityService:
                 size_bytes=0,
             )
 
-        failure_reason = ""
-        if ext not in VALID_AUDIO_EXTENSIONS:
-            failure_reason = f"Extensión de audio inválida: {ext or '(sin extensión)'}"
-        elif size < self.min_bytes:
-            failure_reason = f"Archivo vacío o incompleto ({size} bytes)."
-        elif not has_valid_audio_header(file_path):
-            failure_reason = f"Encabezado de audio corrupto o inválido ({ext})."
-
+        failure_reason = self._inspect_failure_reason(file_path, ext, size)
         if failure_reason:
-            removed = False
-            if delete_corrupt:
-                try:
-                    file_path.unlink(missing_ok=True)
-                    removed = True
-                except OSError:
-                    removed = False
+            removed = self._remove_corrupt_file(file_path) if delete_corrupt else False
             return IntegrityCheckResult(
                 ok=False,
                 reason=failure_reason,
