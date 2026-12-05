@@ -32,14 +32,7 @@ if TYPE_CHECKING:
     from yt_music_dl.job_manager import JobManager
 
 logger = logging.getLogger(__name__)
-_SYNC_ERRORS = (
-    YoutubeDLError,
-    RuntimeError,
-    OSError,
-    ValueError,
-    TypeError,
-    LookupError,
-)
+_SYNC_ERRORS = (YoutubeDLError, RuntimeError, OSError, ValueError, TypeError, LookupError)
 _RANGE_HEADER_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _TRACK_INDEX_PREFIX_RE = re.compile(r"^(\d{1,3})\s*-\s*(.+)$")
 _AUDIO_MIME_OVERRIDES = {
@@ -122,12 +115,8 @@ def _find_missing_playlist_tracks(
 ) -> tuple[list[int], list[dict[str, Any]]]:
     stems = (f.stem for f in pl_dir.iterdir() if f.is_file()) if pl_dir.is_dir() else ()
     present_indices, present_stems = _index_stem_tokens(stems)
-    missing_indices: list[int] = []
-    missing_tracks: list[dict[str, Any]] = []
-    for t_idx, _title, tr in _iter_missing_tracks(tracks, present_indices, present_stems, fs):
-        missing_indices.append(t_idx)
-        missing_tracks.append(tr)
-    return missing_indices, missing_tracks
+    missing = list(_iter_missing_tracks(tracks, present_indices, present_stems, fs))
+    return [t[0] for t in missing], [t[2] for t in missing]
 
 
 def _build_playlist_summary(
@@ -238,15 +227,8 @@ def _handle_list_library(job_manager: JobManager, fs: FileSystemPort) -> tuple[R
 
 
 def _sync_single_playlist(
-    job_manager: JobManager,
-    fs: FileSystemPort,
-    preview_adapter: YtDlpAdapter,
-    *,
-    clean_url: str,
-    dest_path: Path,
-    folder: str,
-    audio_format: AudioFormat,
-    quality: str,
+    job_manager: JobManager, fs: FileSystemPort, preview_adapter: YtDlpAdapter,
+    *, clean_url: str, dest_path: Path, folder: str, audio_format: AudioFormat, quality: str,
 ) -> dict[str, Any]:
     metadata = preview_adapter.preview(clean_url, refresh=True)
     tracks = metadata.get("tracks") or []
@@ -270,9 +252,7 @@ def _sync_single_playlist(
     return {"status": "queued", "job_id": job.job_id, "folder": folder_name, "missing_count": len(missing_indices)}
 
 
-def _handle_sync_playlist(
-    job_manager: JobManager, fs: FileSystemPort, preview_adapter: YtDlpAdapter
-) -> tuple[Response, int]:
+def _handle_sync_playlist(job_manager: JobManager, fs: FileSystemPort, preview_adapter: YtDlpAdapter) -> tuple[Response, int]:
     payload: dict[str, Any] = request.get_json(silent=True) or {}
     folder = str(payload.get("folder") or "").strip()
     raw_url = str(payload.get("url") or "").strip()
@@ -288,8 +268,7 @@ def _handle_sync_playlist(
         return jsonify({"error": str(exc)}), 400
     try:
         result = _sync_single_playlist(
-            job_manager, fs, preview_adapter, clean_url=clean_url, dest_path=dest_path,
-            folder=folder, audio_format=audio_format, quality=raw_quality,
+            job_manager, fs, preview_adapter, clean_url=clean_url, dest_path=dest_path, folder=folder, audio_format=audio_format, quality=raw_quality
         )
     except _SYNC_ERRORS as exc:
         logger.warning("Playlist sync failed for %s: %s", folder or clean_url, exc)
@@ -297,9 +276,7 @@ def _handle_sync_playlist(
     return jsonify(result), (201 if result["status"] == "queued" else 200)
 
 
-def _handle_sync_all_playlists(
-    job_manager: JobManager, fs: FileSystemPort, preview_adapter: YtDlpAdapter
-) -> tuple[Response, int]:
+def _handle_sync_all_playlists(job_manager: JobManager, fs: FileSystemPort, preview_adapter: YtDlpAdapter) -> tuple[Response, int]:
     payload: dict[str, Any] = request.get_json(silent=True) or {}
     raw_dest = str(payload.get("dest_dir") or fs.default_music_dir())
     audio_format, raw_quality = _parse_format_and_quality(payload)
@@ -307,9 +284,7 @@ def _handle_sync_all_playlists(
         dest_path = validate_destination_dir(raw_dest, fs)
     except ValidationError as exc:
         return jsonify({"error": str(exc)}), 400
-    saved_list = (
-        job_manager.list_saved_playlists() if hasattr(job_manager, "list_saved_playlists") else []
-    )
+    saved_list = job_manager.list_saved_playlists() if hasattr(job_manager, "list_saved_playlists") else []
     queued_jobs: list[dict[str, Any]] = []
     up_to_date: list[str] = []
     errors: list[dict[str, str]] = []
@@ -319,8 +294,7 @@ def _handle_sync_all_playlists(
             continue
         try:
             result = _sync_single_playlist(
-                job_manager, fs, preview_adapter, clean_url=validate_youtube_url(pl_url),
-                dest_path=dest_path, folder=folder_name, audio_format=audio_format, quality=raw_quality,
+                job_manager, fs, preview_adapter, clean_url=validate_youtube_url(pl_url), dest_path=dest_path, folder=folder_name, audio_format=audio_format, quality=raw_quality
             )
         except _SYNC_ERRORS as exc:
             logger.warning("Sync-all failed for playlist %s: %s", folder_name, exc)
