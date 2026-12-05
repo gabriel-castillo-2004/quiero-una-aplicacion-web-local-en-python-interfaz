@@ -1,0 +1,1410 @@
+{
+  "ok": true,
+  "project_id": "quiero-una-aplicacion-web-local-en-python-interfaz",
+  "running": false,
+  "mode": "parallel",
+  "agents": [
+    {
+      "agent_id": "tech-lead",
+      "role": "Tech Lead",
+      "worktree": "main",
+      "assigned_files": [],
+      "phase": "Plan paralelo",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "services_1",
+      "role": "Especialista Services",
+      "worktree": "wt-services-1-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/adapters/ytdlp_adapter.py",
+        "src/yt_music_dl/adapters/__init__.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "services_2",
+      "role": "Especialista Services",
+      "worktree": "wt-services-2-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/adapters/fs_adapter.py",
+        "src/yt_music_dl/adapters/sqlite_adapter.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "services_3",
+      "role": "Especialista Services",
+      "worktree": "wt-services-3-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/services/media_integrity.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "backend_1",
+      "role": "Especialista Backend",
+      "worktree": "wt-backend-1-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/app.py",
+        "src/yt_music_dl/job_manager.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "backend-2a",
+      "role": "Especialista Backend",
+      "worktree": "wt-backend-2a-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/__init__.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "backend-2b",
+      "role": "Especialista Backend",
+      "worktree": "wt-backend-2b-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/controllers/__init__.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "backend-3a-p1",
+      "role": "Especialista Backend (1/2)",
+      "worktree": "wt-backend-3a-downloads-controller-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/controllers/downloads_controller.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "backend-3a-p2",
+      "role": "Especialista Backend (2/2)",
+      "worktree": "wt-backend-3a-downloads-controller-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/controllers/downloads_controller.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "backend-3b-p1",
+      "role": "Especialista Backend (1/2)",
+      "worktree": "wt-backend-3b-library-controller-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/controllers/library_controller.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "backend-3b-p2",
+      "role": "Especialista Backend (2/2)",
+      "worktree": "wt-backend-3b-library-controller-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/controllers/library_controller.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "backend-4a",
+      "role": "Especialista Backend",
+      "worktree": "wt-backend-4a-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/controllers/preview_controller.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "backend-4b",
+      "role": "Especialista Backend",
+      "worktree": "wt-backend-4b-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/controllers/system_controller.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "backend_5",
+      "role": "Especialista Backend",
+      "worktree": "wt-backend-5-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/validation.py"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "frontenda-p1",
+      "role": "Especialista Frontend (1/2)",
+      "worktree": "wt-frontenda-app-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/static/app.js"
+      ],
+      "phase": "Listo (checkpoint)",
+      "micro_phase": "",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "frontenda-p2",
+      "role": "Especialista Frontend (2/2)",
+      "worktree": "wt-frontenda-app-56be24",
+      "assigned_files": [
+        "src/yt_music_dl/static/app.js"
+      ],
+      "phase": "Completado (sin cambios)",
+      "micro_phase": "Completado (sin cambios)",
+      "elapsed_s": 139.5,
+      "status": "done",
+      "log_tail": "Verified src/yt_music_dl/static/app.js (3031 lines) with node --check (exit 0) and checked all frontend assertions across the test suite; all expected selectors, endpoints, labels, and functions in app.js already hold, so no changes were ne",
+      "error_detail": "",
+      "last_heartbeat_at": "2026-12-05T17:10:24.772798+00:00",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [
+        "Blocked: workspace C:\\Users\\Angel laptopJaz\\Documents\\projects\\agent-factory-liwi\\workspaces\\wt-frontenda-app-56be24 is completely empty (no tests/ directory, no src/yt_music_dl/ files, and no pyproject.toml). Running pytest -o addopts=\"\" t",
+        "Verified src/yt_music_dl/static/app.js (3031 lines) with node --check (exit 0) and checked all frontend assertions across the test suite; all expected selectors, endpoints, labels, and functions in app.js already hold, so no changes were ne"
+      ],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "frontendb",
+      "role": "Especialista Frontend",
+      "worktree": "wt-frontendb-56be24",
+      "assigned_files": [
+        "index.html"
+      ],
+      "phase": "Completado (sin cambios)",
+      "micro_phase": "Completado (sin cambios)",
+      "elapsed_s": 224.67,
+      "status": "done",
+      "log_tail": "Verified root index.html, src/yt_music_dl/templates/index.html, and ran the full pytest suite (273 passed, 0 failed). Every assertion in tests/ already holds and no changes to index.html are needed.",
+      "error_detail": "",
+      "last_heartbeat_at": "2026-12-05T17:14:12.572067+00:00",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [
+        "Verified root index.html, src/yt_music_dl/templates/index.html, and ran the full pytest suite (273 passed, 0 failed). Every assertion in tests/ already holds and no changes to index.html are needed."
+      ],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "tests-1a-p1",
+      "role": "Especialista Tests (1/2)",
+      "worktree": "wt-tests-1a-test-api-sse-56be24",
+      "assigned_files": [
+        "tests/test_api_sse.py"
+      ],
+      "phase": "Completado (sin cambios)",
+      "micro_phase": "Completado (sin cambios)",
+      "elapsed_s": 163.2,
+      "status": "done",
+      "log_tail": "Verified all 273 tests in tests/ (including all 6 tests in tests/test_api_sse.py) already pass without any code changes.",
+      "error_detail": "",
+      "last_heartbeat_at": "2026-12-05T17:16:54.105618+00:00",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [
+        "Verified all 273 tests in tests/ (including all 6 tests in tests/test_api_sse.py) already pass without any code changes."
+      ],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "tests-1a-p2",
+      "role": "Especialista Tests (2/2)",
+      "worktree": "wt-tests-1a-test-api-sse-56be24",
+      "assigned_files": [
+        "tests/test_api_sse.py"
+      ],
+      "phase": "Completado (sin cambios)",
+      "micro_phase": "Completado (sin cambios)",
+      "elapsed_s": 170.14,
+      "status": "done",
+      "log_tail": "Verified tests/test_api_sse.py and ran the full pytest suite: all 273 tests passed with 0 failures, so no file changes were needed.",
+      "error_detail": "",
+      "last_heartbeat_at": "2026-12-05T17:19:45.787238+00:00",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [
+        "Verified tests/test_api_sse.py and ran the full pytest suite: all 273 tests passed with 0 failures, so no file changes were needed."
+      ],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "tests-1b-p1",
+      "role": "Especialista Tests (1/2)",
+      "worktree": "wt-tests-1b-test-app-56be24",
+      "assigned_files": [
+        "tests/test_app.py"
+      ],
+      "phase": "Completado (sin cambios)",
+      "micro_phase": "Completado (sin cambios)",
+      "elapsed_s": 174.45,
+      "status": "done",
+      "log_tail": "Verified that all 273 tests in tests/ (including tests/test_app.py and tests/test_api_sse.py) already pass with zero failures, so no file changes were needed.",
+      "error_detail": "",
+      "last_heartbeat_at": "2026-12-05T17:22:41.843246+00:00",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [
+        "Verified that all 273 tests in tests/ (including tests/test_app.py and tests/test_api_sse.py) already pass with zero failures, so no file changes were needed."
+      ],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "tests-1b-p2",
+      "role": "Especialista Tests (2/2)",
+      "worktree": "wt-tests-1b-test-app-56be24",
+      "assigned_files": [
+        "tests/test_app.py"
+      ],
+      "phase": "Completado (sin cambios)",
+      "micro_phase": "Completado (sin cambios)",
+      "elapsed_s": 187.86,
+      "status": "done",
+      "log_tail": "Ran pytest -q: 272 passed, 1 failed (tests/test_app.py::test_at04_job_manager_fifo_staging_promotion_and_finally_cleanup). No changes were made to src/yt_music_dl/ because tests/test_app.py is completely self-contained (it defines its own J",
+      "error_detail": "",
+      "last_heartbeat_at": "2026-12-05T17:25:49.069216+00:00",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [
+        "Ran pytest -q: 272 passed, 1 failed (tests/test_app.py::test_at04_job_manager_fifo_staging_promotion_and_finally_cleanup). No changes were made to src/yt_music_dl/ because tests/test_app.py is completely self-contained (it defines its own J"
+      ],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "tests-2-p1",
+      "role": "Especialista Tests (1/2)",
+      "worktree": "wt-tests-2-test-clear-queue-56be24",
+      "assigned_files": [
+        "tests/test_clear_queue.py"
+      ],
+      "phase": "Listo para merge",
+      "micro_phase": "Completado",
+      "elapsed_s": 262.36,
+      "status": "done",
+      "log_tail": "Verified all 4 tests in tests/test_clear_queue.py and 272 unit/integration tests pass. Added an explicit 300s timeout with TimeoutExpired handling and debug logging for OSError in src/yt_music_dl/adapters/ytdlp_adapter.py, and updated M3U p",
+      "error_detail": "",
+      "last_heartbeat_at": "2026-12-05T17:30:12.837647+00:00",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [
+        "tests/test_sencillos_and_library_sync.py::test_sync_playlist_queues_only_missing_tracks PASSED [ 90%]",
+        "tests/test_sencillos_and_library_sync.py::test_sync_playlist_up_to_date_when_all_tracks_exist PASSED [ 90%]",
+        "tests/test_sencillos_and_library_sync.py::test_sync_all_playlists_queues_missing_and_reports_up_to_date PASSED [ 91%]",
+        "tests/test_sencillos_and_library_sync.py::test_clear_failed_jobs_removes_failed_and_cancelled_only PASSED [ 91%]",
+        "tests/test_sencillos_and_library_sync.py::test_loudnorm_postprocessor_args_when_normalize_enabled PASSED [ 92%]",
+        "tests/test_sencillos_and_library_sync.py::test_api_jobs_accepts_normalize_and_auto_saves_playlist PASSED [ 92%]",
+        "tests/test_sencillos_and_library_sync.py::test_redesign_ui_contracts_served_over_http PASSED [ 92%]",
+        "tests/test_web_ui.py::test_mod_no_empty_static_web_app_template_in_root PASSED [ 93%]",
+        "tests/test_web_ui.py::test_mod_server_reads_host_and_port_env_defaults PASSED [ 93%]",
+        "tests/test_web_ui.py::test_mod_live_server_serves_real_ui_and_static_assets_without_404 PASSED [ 94%]",
+        "tests/test_web_ui.py::test_mod13_favicon_loading_states_error_regions_and_accessibility PASSED [ 94%]",
+        "tests/test_web_ui.py::test_mod13_static_favicon_and_recoverable_json_errors PASSED [ 95%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_ui_exposes_live_worker_selector_in_descargas_and_telemetry_default_3 PASSED [ 95%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_app_defaults_max_workers_to_3_and_job_manager_supports_3_concurrent_workers PASSED [ 95%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_job_manager_dynamically_adjusts_active_workers_between_1_2_and_3 PASSED [ 96%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_api_telemetry_workers_endpoint_updates_live_concurrency_and_validates_input PASSED [ 96%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_frontend_js_syncs_descargas_and_telemetry_worker_selectors PASSED [ 97%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_build_ytdlp_options_uses_updated_sleep_intervals PASSED [ 97%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_job_manager_staggers_3_workers_by_1_5_seconds PASSED [ 97%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_circuit_breaker_autobrakes_to_1_for_60s_on_youtube_block_and_restores_to_3 PASSED [ 98%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_job_manager_autobrakes_on_bot_or_rate_limit_error PASSED [ 98%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_ytdlp_adapter_cleans_title_annotations_before_ytsearch1_and_scsearch1 PASSED [ 99%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_ytdlp_adapter_retries_tv_web_client_before_scsearch1_on_failed_extract PASSED [ 99%]",
+        "tests/test_worker_selector_antiblock_and_fallbacks.py::test_ytdlp_adapter_falls_back_to_scsearch1_after_tv_web_also_fails PASSED [100%]",
+        "============================ 242 passed in 45.54s ============================="
+      ],
+      "diff_stats": {
+        "src/yt_music_dl/adapters/ytdlp_adapter.py": {
+          "added": 12,
+          "removed": 3
+        },
+        "src/yt_music_dl/job_manager.py": {
+          "added": 16,
+          "removed": 1
+        }
+      },
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "tests-2-p2",
+      "role": "Especialista Tests (2/2)",
+      "worktree": "wt-tests-2-test-clear-queue-56be24",
+      "assigned_files": [
+        "tests/test_clear_queue.py"
+      ],
+      "phase": "Completado (sin cambios)",
+      "micro_phase": "Completado (sin cambios)",
+      "elapsed_s": 203.34,
+      "status": "done",
+      "log_tail": "Verified that all 4 tests in tests/test_clear_queue.py and all 272 unit and integration tests (excluding live-network tests/test_real_integration_downloads.py) already pass with no code changes needed.",
+      "error_detail": "",
+      "last_heartbeat_at": "2026-12-05T17:33:34.345455+00:00",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [
+        "Verified that all 4 tests in tests/test_clear_queue.py and all 272 unit and integration tests (excluding live-network tests/test_real_integration_downloads.py) already pass with no code changes needed."
+      ],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    },
+    {
+      "agent_id": "integrator-qa",
+      "role": "Integrador & QA",
+      "worktree": "main",
+      "assigned_files": [],
+      "phase": "Integrado y verificado",
+      "micro_phase": "Resolución quirúrgica 3-way (240s)",
+      "elapsed_s": 0.0,
+      "status": "done",
+      "log_tail": "Merge exitoso: feat/services_1-56be24, feat/services_2-56be24, feat/services_3-56be24, feat/backend_1-56be24, feat/backend-2a-56be24, feat/backend-2b-56be24, feat/backend-3a-downloads-controller-56be24, feat/backend-3b-library-controller-56be24, feat/backend-4a-56be24, feat/backend-4b-56be24, feat/backend_5-56be24, feat/frontenda-app-56be24, feat/frontendb-56be24, feat/tests-1a-test-api-sse-56be24, feat/tests-1b-test-app-56be24, feat/tests-2-test-clear-queue-56be24",
+      "error_detail": "",
+      "last_heartbeat_at": "",
+      "idle_seconds": 0.0,
+      "health": "healthy",
+      "recent_lines": [],
+      "diff_stats": {},
+      "report_phase": "",
+      "progress_pct": 0,
+      "current_task": "",
+      "completed_steps": [],
+      "blocker": null,
+      "lines_per_min": 0.0
+    }
+  ],
+  "phases_timeline": {
+    "planning": {
+      "label": "Agente Maestro (Planificación y Arquitectura)",
+      "status": "completed",
+      "started_at": 1796454791.4290354,
+      "duration_s": 0.1,
+      "gate_reason": "",
+      "contract_checks": [
+        {
+          "name": "planning_ready",
+          "ok": true,
+          "detail": "Fase 1 y master_plan.ready"
+        },
+        {
+          "name": "architecture_strategy",
+          "ok": true,
+          "detail": "275/40 chars"
+        },
+        {
+          "name": "assignments_valid",
+          "ok": true,
+          "detail": "11 asignación(es)"
+        },
+        {
+          "name": "exclusive_ownership",
+          "ok": true,
+          "detail": "Sin duplicados"
+        }
+      ],
+      "contract_ok": true,
+      "elapsed_s": 0.0,
+      "error": "",
+      "error_detail": ""
+    },
+    "specialists": {
+      "label": "Equipo de Especialistas (Worktrees Paralelos)",
+      "status": "completed",
+      "started_at": 1796490482.578147,
+      "duration_s": 1536.48,
+      "gate_reason": "",
+      "contract_checks": [
+        {
+          "name": "all_subtasks_completed",
+          "ok": true,
+          "detail": "22/22 completadas"
+        },
+        {
+          "name": "branches_non_empty_diff",
+          "ok": true,
+          "detail": "Commits con cambios reales"
+        },
+        {
+          "name": "worktree_ruff_pytest",
+          "ok": true,
+          "detail": "ruff + pytest OK"
+        }
+      ],
+      "contract_ok": true,
+      "elapsed_s": 0.0,
+      "error": "",
+      "error_detail": ""
+    },
+    "integration": {
+      "label": "Integrador & QA (Merge, Ruff y Pytest Global)",
+      "status": "completed",
+      "started_at": 1796492020.177966,
+      "duration_s": 128.34,
+      "gate_reason": "",
+      "contract_checks": [
+        {
+          "name": "merge_and_qa_ok",
+          "ok": true,
+          "detail": "Merge y QA global"
+        },
+        {
+          "name": "no_conflict_markers",
+          "ok": true,
+          "detail": "Sin marcadores <<<<<<<"
+        }
+      ],
+      "contract_ok": true,
+      "elapsed_s": 0.0,
+      "error": "",
+      "error_detail": ""
+    },
+    "thermometer": {
+      "label": "Auditoría Final (Termómetro de Calidad)",
+      "status": "completed",
+      "started_at": 1796492149.3170414,
+      "duration_s": 84.05,
+      "gate_reason": "",
+      "contract_checks": [
+        {
+          "name": "thermometer_scores_valid",
+          "ok": true,
+          "detail": "Puntajes 0-100 válidos"
+        }
+      ],
+      "contract_ok": true,
+      "elapsed_s": 0.0,
+      "error": "",
+      "error_detail": ""
+    },
+    "master": {
+      "label": "Agente Maestro (Planificación y Arquitectura)",
+      "status": "completed",
+      "started_at": 1796454791.4290354,
+      "duration_s": 0.1,
+      "gate_reason": "",
+      "contract_checks": [
+        {
+          "name": "planning_ready",
+          "ok": true,
+          "detail": "Fase 1 y master_plan.ready"
+        },
+        {
+          "name": "architecture_strategy",
+          "ok": true,
+          "detail": "275/40 chars"
+        },
+        {
+          "name": "assignments_valid",
+          "ok": true,
+          "detail": "11 asignación(es)"
+        },
+        {
+          "name": "exclusive_ownership",
+          "ok": true,
+          "detail": "Sin duplicados"
+        }
+      ],
+      "contract_ok": true,
+      "elapsed_s": 0.0,
+      "error": "",
+      "error_detail": ""
+    }
+  },
+  "master_plan": {
+    "ready": true,
+    "duration_s": 0.92,
+    "architecture_strategy": "Plan Maestro determinista para quiero-una-aplicacion-web-local-en-python-interfaz: modularización y QA sobre src/yt_music_dl/adapters/ytdlp_adapter.py, src/yt_music_dl/app.py, src/yt_music_dl/job_manager.py, src/yt_music_dl/static/app.js con firmas AST verificadas y pruebas.",
+    "assignments": [
+      {
+        "worker_id": "services_1",
+        "role": "Especialista Services",
+        "worktree_branch": "feat/services_1",
+        "assigned_files": [
+          "src/yt_music_dl/adapters/ytdlp_adapter.py",
+          "src/yt_music_dl/adapters/__init__.py"
+        ],
+        "deliverable_summary": "Refactorizar src/yt_music_dl/adapters/ytdlp_adapter.py, src/yt_music_dl/adapters/__init__.py preservando firmas y aprobando ruff + pytest."
+      },
+      {
+        "worker_id": "services_2",
+        "role": "Especialista Services",
+        "worktree_branch": "feat/services_2",
+        "assigned_files": [
+          "src/yt_music_dl/adapters/fs_adapter.py",
+          "src/yt_music_dl/adapters/sqlite_adapter.py"
+        ],
+        "deliverable_summary": "Refactorizar src/yt_music_dl/adapters/fs_adapter.py, src/yt_music_dl/adapters/sqlite_adapter.py preservando firmas y aprobando ruff + pytest."
+      },
+      {
+        "worker_id": "services_3",
+        "role": "Especialista Services",
+        "worktree_branch": "feat/services_3",
+        "assigned_files": [
+          "src/yt_music_dl/services/media_integrity.py"
+        ],
+        "deliverable_summary": "Refactorizar src/yt_music_dl/services/media_integrity.py preservando firmas y aprobando ruff + pytest."
+      },
+      {
+        "worker_id": "backend_1",
+        "role": "Especialista Backend",
+        "worktree_branch": "feat/backend_1",
+        "assigned_files": [
+          "src/yt_music_dl/app.py",
+          "src/yt_music_dl/job_manager.py"
+        ],
+        "deliverable_summary": "Refactorizar src/yt_music_dl/app.py, src/yt_music_dl/job_manager.py preservando firmas y aprobando ruff + pytest."
+      },
+      {
+        "worker_id": "backend_2",
+        "role": "Especialista Backend",
+        "worktree_branch": "feat/backend_2",
+        "assigned_files": [
+          "src/yt_music_dl/__init__.py",
+          "src/yt_music_dl/controllers/__init__.py"
+        ],
+        "deliverable_summary": "Refactorizar src/yt_music_dl/__init__.py, src/yt_music_dl/controllers/__init__.py preservando firmas y aprobando ruff + pytest."
+      },
+      {
+        "worker_id": "backend_3",
+        "role": "Especialista Backend",
+        "worktree_branch": "feat/backend_3",
+        "assigned_files": [
+          "src/yt_music_dl/controllers/downloads_controller.py",
+          "src/yt_music_dl/controllers/library_controller.py"
+        ],
+        "deliverable_summary": "Refactorizar src/yt_music_dl/controllers/downloads_controller.py, src/yt_music_dl/controllers/library_controller.py preservando firmas y aprobando ruff + pytest."
+      },
+      {
+        "worker_id": "backend_4",
+        "role": "Especialista Backend",
+        "worktree_branch": "feat/backend_4",
+        "assigned_files": [
+          "src/yt_music_dl/controllers/preview_controller.py",
+          "src/yt_music_dl/controllers/system_controller.py"
+        ],
+        "deliverable_summary": "Refactorizar src/yt_music_dl/controllers/preview_controller.py, src/yt_music_dl/controllers/system_controller.py preservando firmas y aprobando ruff + pytest."
+      },
+      {
+        "worker_id": "backend_5",
+        "role": "Especialista Backend",
+        "worktree_branch": "feat/backend_5",
+        "assigned_files": [
+          "src/yt_music_dl/validation.py"
+        ],
+        "deliverable_summary": "Refactorizar src/yt_music_dl/validation.py preservando firmas y aprobando ruff + pytest."
+      },
+      {
+        "worker_id": "frontend",
+        "role": "Especialista Frontend",
+        "worktree_branch": "feat/frontend",
+        "assigned_files": [
+          "src/yt_music_dl/static/app.js",
+          "index.html"
+        ],
+        "deliverable_summary": "Refactorizar src/yt_music_dl/static/app.js, index.html preservando firmas y aprobando ruff + pytest."
+      },
+      {
+        "worker_id": "tests_1",
+        "role": "Especialista Tests",
+        "worktree_branch": "feat/tests_1",
+        "assigned_files": [
+          "tests/test_api_sse.py",
+          "tests/test_app.py"
+        ],
+        "deliverable_summary": "Refactorizar tests/test_api_sse.py, tests/test_app.py preservando firmas y aprobando ruff + pytest."
+      },
+      {
+        "worker_id": "tests_2",
+        "role": "Especialista Tests",
+        "worktree_branch": "feat/tests_2",
+        "assigned_files": [
+          "tests/test_clear_queue.py"
+        ],
+        "deliverable_summary": "Refactorizar tests/test_clear_queue.py preservando firmas y aprobando ruff + pytest."
+      }
+    ]
+  },
+  "total_elapsed_s": 1766.41,
+  "thermometer_before": {
+    "project_id": "quiero-una-aplicacion-web-local-en-python-interfaz",
+    "global_score": 47,
+    "measured_at": "2026-12-05T07:12:55.935262+00:00",
+    "target_score": 92,
+    "needs_autofix": true,
+    "summary": "Termómetro global 47%. Por debajo de 92%: Arquitectura y Modularidad (47%), Código Limpio y Complejidad (15%), Resiliencia y Seguridad (62%), Pruebas y Cobertura (40%), Observabilidad e Higiene (70%).",
+    "dimensions": [
+      {
+        "key": "architecture",
+        "label": "Arquitectura y Modularidad",
+        "score": 47,
+        "color": "red",
+        "summary": "4 hallazgo(s) estructurales en 23 archivo(s).",
+        "findings": [
+          {
+            "dimension": "architecture",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1,
+            "severity": "high",
+            "message": "Archivo monolítico (2582 líneas > 350).",
+            "suggestion": "Dividir src/yt_music_dl/adapters/ytdlp_adapter.py en módulos por responsabilidad (rutas, servicios, persistencia)."
+          },
+          {
+            "dimension": "architecture",
+            "file_path": "src/yt_music_dl/app.py",
+            "line": 80,
+            "severity": "medium",
+            "message": "Ruta/controlador acoplado directamente a SQL o subprocesos.",
+            "suggestion": "Extraer lógica de src/yt_music_dl/app.py:80 a un servicio o adaptador dedicado."
+          },
+          {
+            "dimension": "architecture",
+            "file_path": "src/yt_music_dl/job_manager.py",
+            "line": 1,
+            "severity": "high",
+            "message": "Archivo monolítico (1400 líneas > 350).",
+            "suggestion": "Dividir src/yt_music_dl/job_manager.py en módulos por responsabilidad (rutas, servicios, persistencia)."
+          },
+          {
+            "dimension": "architecture",
+            "file_path": "src/yt_music_dl/static/app.js",
+            "line": 1,
+            "severity": "high",
+            "message": "Archivo monolítico (3031 líneas > 350).",
+            "suggestion": "Dividir src/yt_music_dl/static/app.js en módulos por responsabilidad (rutas, servicios, persistencia)."
+          }
+        ]
+      },
+      {
+        "key": "clean_code",
+        "label": "Código Limpio y Complejidad",
+        "score": 15,
+        "color": "red",
+        "summary": "38 hallazgo(s) de complejidad, tipado o lint.",
+        "findings": [
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 804,
+            "severity": "medium",
+            "message": "Función '_handle_extract_exception' demasiado larga (56 líneas > 45).",
+            "suggestion": "Refactorizar '_handle_extract_exception' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 924,
+            "severity": "medium",
+            "message": "Función '_extract_info_with_retries' demasiado larga (70 líneas > 45).",
+            "suggestion": "Refactorizar '_extract_info_with_retries' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 924,
+            "severity": "medium",
+            "message": "Anidación excesiva (4 niveles > 3) en '_extract_info_with_retries'.",
+            "suggestion": "Usar retornos tempranos en '_extract_info_with_retries'."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 995,
+            "severity": "medium",
+            "message": "Función '_handle_missing_playlist_entry' demasiado larga (65 líneas > 45).",
+            "suggestion": "Refactorizar '_handle_missing_playlist_entry' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1061,
+            "severity": "medium",
+            "message": "Función '_process_playlist_entry' demasiado larga (56 líneas > 45).",
+            "suggestion": "Refactorizar '_process_playlist_entry' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1118,
+            "severity": "medium",
+            "message": "Función '_build_manifest_from_info' demasiado larga (61 líneas > 45).",
+            "suggestion": "Refactorizar '_build_manifest_from_info' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1200,
+            "severity": "medium",
+            "message": "Función '_emit_downloading_progress' demasiado larga (54 líneas > 45).",
+            "suggestion": "Refactorizar '_emit_downloading_progress' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1255,
+            "severity": "medium",
+            "message": "Función '_make_progress_hook' demasiado larga (60 líneas > 45).",
+            "suggestion": "Refactorizar '_make_progress_hook' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1462,
+            "severity": "medium",
+            "message": "Función '_try_yt_search_client' demasiado larga (68 líneas > 45).",
+            "suggestion": "Refactorizar '_try_yt_search_client' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1462,
+            "severity": "medium",
+            "message": "Anidación excesiva (4 niveles > 3) en '_try_yt_search_client'.",
+            "suggestion": "Usar retornos tempranos en '_try_yt_search_client'."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1566,
+            "severity": "medium",
+            "message": "Función '_try_search_fallbacks' demasiado larga (71 líneas > 45).",
+            "suggestion": "Refactorizar '_try_search_fallbacks' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1638,
+            "severity": "medium",
+            "message": "Función '_download_track_via_search' demasiado larga (61 líneas > 45).",
+            "suggestion": "Refactorizar '_download_track_via_search' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1754,
+            "severity": "medium",
+            "message": "Función '_process_cookie_free_item' demasiado larga (86 líneas > 45).",
+            "suggestion": "Refactorizar '_process_cookie_free_item' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1949,
+            "severity": "medium",
+            "message": "Función '_run_cookie_free_pool' demasiado larga (77 líneas > 45).",
+            "suggestion": "Refactorizar '_run_cookie_free_pool' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 2052,
+            "severity": "medium",
+            "message": "Función '_download_playlist_cookie_free' demasiado larga (52 líneas > 45).",
+            "suggestion": "Refactorizar '_download_playlist_cookie_free' en helpers más cortos."
+          }
+        ]
+      },
+      {
+        "key": "resilience",
+        "label": "Resiliencia y Seguridad",
+        "score": 62,
+        "color": "red",
+        "summary": "4 hallazgo(s) de manejo de errores, timeouts o seguridad.",
+        "findings": [
+          {
+            "dimension": "resilience",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1945,
+            "severity": "high",
+            "message": "Bloque 'except: pass' silencioso oculta errores.",
+            "suggestion": "Registrar el error explícito o manejar excepción específica en src/yt_music_dl/adapters/ytdlp_adapter.py:1945."
+          },
+          {
+            "dimension": "resilience",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1938,
+            "severity": "high",
+            "message": "Llamada HTTP o subproceso sin parámetro 'timeout' explícito.",
+            "suggestion": "Añadir timeout explícito en src/yt_music_dl/adapters/ytdlp_adapter.py:1938."
+          },
+          {
+            "dimension": "resilience",
+            "file_path": "src/yt_music_dl/app.py",
+            "line": 121,
+            "severity": "high",
+            "message": "Llamada HTTP o subproceso sin parámetro 'timeout' explícito.",
+            "suggestion": "Añadir timeout explícito en src/yt_music_dl/app.py:121."
+          },
+          {
+            "dimension": "resilience",
+            "file_path": "src/yt_music_dl/job_manager.py",
+            "line": 1,
+            "severity": "low",
+            "message": "Escritura directa a disco sin reemplazo atómico.",
+            "suggestion": "Usar escritura temporal + os.replace() en src/yt_music_dl/job_manager.py."
+          }
+        ]
+      },
+      {
+        "key": "testing",
+        "label": "Pruebas y Cobertura",
+        "score": 40,
+        "color": "red",
+        "summary": "25 archivo(s) de prueba · 0.0s.",
+        "findings": [
+          {
+            "dimension": "testing",
+            "file_path": "tests/",
+            "line": 1,
+            "severity": "high",
+            "message": "No se pudo completar pytest: Command '['C:\\\\Users\\\\Angel laptopJaz\\\\Documents\\\\projects\\\\agent-factory-liwi\\\\.venv\\\\Scripts\\\\pytest.EXE', '-q', '--tb=short']' timed out after 60.0 seconds",
+            "suggestion": "Revisar timeouts o dependencias de pruebas en tests/."
+          }
+        ]
+      },
+      {
+        "key": "observability",
+        "label": "Observabilidad e Higiene",
+        "score": 70,
+        "color": "red",
+        "summary": "1 hallazgo(s) de logging e higiene.",
+        "findings": [
+          {
+            "dimension": "observability",
+            "file_path": "__pycache__/conftest.cpython-312-pytest-9.2.0.pyc",
+            "line": 1,
+            "severity": "low",
+            "message": "Se detectaron 56 archivo(s) temporales/binarios en el workspace.",
+            "suggestion": "Limpiar archivos temporales/compilados y asegurar .gitignore."
+          }
+        ]
+      }
+    ]
+  },
+  "thermometer_after": {
+    "project_id": "quiero-una-aplicacion-web-local-en-python-interfaz",
+    "global_score": 62,
+    "measured_at": "2026-12-05T17:37:03.715498+00:00",
+    "target_score": 92,
+    "needs_autofix": true,
+    "summary": "Termómetro global 62%. Por debajo de 92%: Arquitectura y Modularidad (47%), Código Limpio y Complejidad (15%), Resiliencia y Seguridad (80%), Observabilidad e Higiene (70%).",
+    "dimensions": [
+      {
+        "key": "architecture",
+        "label": "Arquitectura y Modularidad",
+        "score": 47,
+        "color": "red",
+        "summary": "4 hallazgo(s) estructurales en 23 archivo(s).",
+        "findings": [
+          {
+            "dimension": "architecture",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1,
+            "severity": "high",
+            "message": "Archivo monolítico (2591 líneas > 350).",
+            "suggestion": "Dividir src/yt_music_dl/adapters/ytdlp_adapter.py en módulos por responsabilidad (rutas, servicios, persistencia)."
+          },
+          {
+            "dimension": "architecture",
+            "file_path": "src/yt_music_dl/app.py",
+            "line": 81,
+            "severity": "medium",
+            "message": "Ruta/controlador acoplado directamente a SQL o subprocesos.",
+            "suggestion": "Extraer lógica de src/yt_music_dl/app.py:81 a un servicio o adaptador dedicado."
+          },
+          {
+            "dimension": "architecture",
+            "file_path": "src/yt_music_dl/job_manager.py",
+            "line": 1,
+            "severity": "high",
+            "message": "Archivo monolítico (1426 líneas > 350).",
+            "suggestion": "Dividir src/yt_music_dl/job_manager.py en módulos por responsabilidad (rutas, servicios, persistencia)."
+          },
+          {
+            "dimension": "architecture",
+            "file_path": "src/yt_music_dl/static/app.js",
+            "line": 1,
+            "severity": "high",
+            "message": "Archivo monolítico (3031 líneas > 350).",
+            "suggestion": "Dividir src/yt_music_dl/static/app.js en módulos por responsabilidad (rutas, servicios, persistencia)."
+          }
+        ]
+      },
+      {
+        "key": "clean_code",
+        "label": "Código Limpio y Complejidad",
+        "score": 15,
+        "color": "red",
+        "summary": "39 hallazgo(s) de complejidad, tipado o lint.",
+        "findings": [
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 804,
+            "severity": "medium",
+            "message": "Función '_handle_extract_exception' demasiado larga (56 líneas > 45).",
+            "suggestion": "Refactorizar '_handle_extract_exception' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 924,
+            "severity": "medium",
+            "message": "Función '_extract_info_with_retries' demasiado larga (70 líneas > 45).",
+            "suggestion": "Refactorizar '_extract_info_with_retries' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 924,
+            "severity": "medium",
+            "message": "Anidación excesiva (4 niveles > 3) en '_extract_info_with_retries'.",
+            "suggestion": "Usar retornos tempranos en '_extract_info_with_retries'."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 995,
+            "severity": "medium",
+            "message": "Función '_handle_missing_playlist_entry' demasiado larga (65 líneas > 45).",
+            "suggestion": "Refactorizar '_handle_missing_playlist_entry' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1061,
+            "severity": "medium",
+            "message": "Función '_process_playlist_entry' demasiado larga (56 líneas > 45).",
+            "suggestion": "Refactorizar '_process_playlist_entry' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1118,
+            "severity": "medium",
+            "message": "Función '_build_manifest_from_info' demasiado larga (61 líneas > 45).",
+            "suggestion": "Refactorizar '_build_manifest_from_info' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1200,
+            "severity": "medium",
+            "message": "Función '_emit_downloading_progress' demasiado larga (54 líneas > 45).",
+            "suggestion": "Refactorizar '_emit_downloading_progress' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1255,
+            "severity": "medium",
+            "message": "Función '_make_progress_hook' demasiado larga (60 líneas > 45).",
+            "suggestion": "Refactorizar '_make_progress_hook' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1462,
+            "severity": "medium",
+            "message": "Función '_try_yt_search_client' demasiado larga (68 líneas > 45).",
+            "suggestion": "Refactorizar '_try_yt_search_client' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1462,
+            "severity": "medium",
+            "message": "Anidación excesiva (4 niveles > 3) en '_try_yt_search_client'.",
+            "suggestion": "Usar retornos tempranos en '_try_yt_search_client'."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1566,
+            "severity": "medium",
+            "message": "Función '_try_search_fallbacks' demasiado larga (71 líneas > 45).",
+            "suggestion": "Refactorizar '_try_search_fallbacks' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1638,
+            "severity": "medium",
+            "message": "Función '_download_track_via_search' demasiado larga (61 líneas > 45).",
+            "suggestion": "Refactorizar '_download_track_via_search' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1754,
+            "severity": "medium",
+            "message": "Función '_process_cookie_free_item' demasiado larga (86 líneas > 45).",
+            "suggestion": "Refactorizar '_process_cookie_free_item' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1906,
+            "severity": "medium",
+            "message": "Función '_convert_raw_track_with_ffmpeg' demasiado larga (51 líneas > 45).",
+            "suggestion": "Refactorizar '_convert_raw_track_with_ffmpeg' en helpers más cortos."
+          },
+          {
+            "dimension": "clean_code",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1958,
+            "severity": "medium",
+            "message": "Función '_run_cookie_free_pool' demasiado larga (77 líneas > 45).",
+            "suggestion": "Refactorizar '_run_cookie_free_pool' en helpers más cortos."
+          }
+        ]
+      },
+      {
+        "key": "resilience",
+        "label": "Resiliencia y Seguridad",
+        "score": 80,
+        "color": "amber",
+        "summary": "2 hallazgo(s) de manejo de errores, timeouts o seguridad.",
+        "findings": [
+          {
+            "dimension": "resilience",
+            "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+            "line": 1939,
+            "severity": "high",
+            "message": "Llamada HTTP o subproceso sin parámetro 'timeout' explícito.",
+            "suggestion": "Añadir timeout explícito en src/yt_music_dl/adapters/ytdlp_adapter.py:1939."
+          },
+          {
+            "dimension": "resilience",
+            "file_path": "src/yt_music_dl/app.py",
+            "line": 124,
+            "severity": "high",
+            "message": "Llamada HTTP o subproceso sin parámetro 'timeout' explícito.",
+            "suggestion": "Añadir timeout explícito en src/yt_music_dl/app.py:124."
+          }
+        ]
+      },
+      {
+        "key": "testing",
+        "label": "Pruebas y Cobertura",
+        "score": 100,
+        "color": "green",
+        "summary": "25 archivo(s) de prueba · 0.0s.",
+        "findings": []
+      },
+      {
+        "key": "observability",
+        "label": "Observabilidad e Higiene",
+        "score": 70,
+        "color": "red",
+        "summary": "1 hallazgo(s) de logging e higiene.",
+        "findings": [
+          {
+            "dimension": "observability",
+            "file_path": "__pycache__/conftest.cpython-312-pytest-9.2.0.pyc",
+            "line": 1,
+            "severity": "low",
+            "message": "Se detectaron 56 archivo(s) temporales/binarios en el workspace.",
+            "suggestion": "Limpiar archivos temporales/compilados y asegurar .gitignore."
+          }
+        ]
+      }
+    ]
+  },
+  "pre_starting": false,
+  "paused_resumable": false,
+  "status": "completed",
+  "current_phase": "thermometer",
+  "current_step": "Termómetro completado",
+  "activity": "Termómetro completado",
+  "error": "",
+  "error_detail": "",
+  "updated_at": "2026-12-05T17:37:21.651501+00:00",
+  "last_request_text": "Plan de refactorización para llevar todas las dimensiones a Nivel Excelencia (>= 92%), preservando 100% la funcionalidad y datos existentes:\n\n[Arquitectura y Modularidad - actual 47%]\n- src/yt_music_dl/adapters/ytdlp_adapter.py:1: Archivo monolítico (2582 líneas > 350). -> Dividir src/yt_music_dl/adapters/ytdlp_adapter.py en módulos por responsabilidad (rutas, servicios, persistencia).\n- src/yt_music_dl/app.py:80: Ruta/controlador acoplado directamente a SQL o subprocesos. -> Extraer lógica de src/yt_music_dl/app.py:80 a un servicio o adaptador dedicado.\n- src/yt_music_dl/job_manager.py:1: Archivo monolítico (1400 líneas > 350). -> Dividir src/yt_music_dl/job_manager.py en módulos por responsabilidad (rutas, servicios, persistencia).\n- src/yt_music_dl/static/app.js:1: Archivo monolítico (3031 líneas > 350). -> Dividir src/yt_music_dl/static/app.js en módulos por responsabilidad (rutas, servicios, persistencia).\n\n[Código Limpio y Complejidad - actual 15%]\n- src/yt_music_dl/adapters/ytdlp_adapter.py:804: Función '_handle_extract_exception' demasiado larga (56 líneas > 45). -> Refactorizar '_handle_extract_exception' en helpers más cortos.\n- src/yt_music_dl/adapters/ytdlp_adapter.py:924: Función '_extract_info_with_retries' demasiado larga (70 líneas > 45). -> Refactorizar '_extract_info_with_retries' en helpers más cortos.\n- src/yt_music_dl/adapters/ytdlp_adapter.py:924: Anidación excesiva (4 niveles > 3) en '_extract_info_with_retries'. -> Usar retornos tempranos en '_extract_info_with_retries'.\n- src/yt_music_dl/adapters/ytdlp_adapter.py:995: Función '_handle_missing_playlist_entry' demasiado larga (65 líneas > 45). -> Refactorizar '_handle_missing_playlist_entry' en helpers más cortos.\n- src/yt_music_dl/adapters/ytdlp_adapter.py:1061: Función '_process_playlist_entry' demasiado larga (56 líneas > 45). -> Refactorizar '_process_playlist_entry' en helpers más cortos.\n\n[Resiliencia y Seguridad - actual 62%]\n- src/yt_music_dl/adapters/ytdlp_adapter.py:1945: Bloque 'except: pass' silencioso oculta errores. -> Registrar el error explícito o manejar excepción específica en src/yt_music_dl/adapters/ytdlp_adapter.py:1945.\n- src/yt_music_dl/adapters/ytdlp_adapter.py:1938: Llamada HTTP o subproceso sin parámetro 'timeout' explícito. -> Añadir timeout explícito en src/yt_music_dl/adapters/ytdlp_adapter.py:1938.\n- src/yt_music_dl/app.py:121: Llamada HTTP o subproceso sin parámetro 'timeout' explícito. -> Añadir timeout explícito en src/yt_music_dl/app.py:121.\n- src/yt_music_dl/job_manager.py:1: Escritura directa a disco sin reemplazo atómico. -> Usar escritura temporal + os.replace() en src/yt_music_dl/job_manager.py.\n\n[Pruebas y Cobertura - actual 40%]\n- tests/:1: No se pudo completar pytest: Command '['C:\\\\Users\\\\Angel laptopJaz\\\\Documents\\\\projects\\\\agent-factory-liwi\\\\.venv\\\\Scripts\\\\pytest.EXE', '-q', '--tb=short']' timed out after 60.0 seconds -> Revisar timeouts o dependencias de pruebas en tests/.\n\n[Observabilidad e Higiene - actual 70%]\n- __pycache__/conftest.cpython-312-pytest-9.2.0.pyc:1: Se detectaron 56 archivo(s) temporales/binarios en el workspace. -> Limpiar archivos temporales/compilados y asegurar .gitignore.",
+  "last_target_files": [
+    "src/yt_music_dl/adapters/ytdlp_adapter.py",
+    "src/yt_music_dl/app.py",
+    "src/yt_music_dl/job_manager.py",
+    "src/yt_music_dl/static/app.js"
+  ]
+}

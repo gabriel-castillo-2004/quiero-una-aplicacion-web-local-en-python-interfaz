@@ -70,15 +70,15 @@ def _query_telemetry_rows(conn: sqlite3.Connection) -> tuple[sqlite3.Row | None,
     """Fetch aggregate metrics, failure causes, and recent failed tracks."""
     agg = conn.execute(
         "SELECT COUNT(*) AS total_count, SUM(CASE WHEN status='COMPLETED' THEN 1 ELSE 0 END) AS completed_count,"
-        " SUM(CASE WHEN status='QUARANTINE' THEN 1 ELSE 0 END) AS quarantine_count,"
+        " SUM(CASE WHEN status IN ('QUARANTINE','FAILED') THEN 1 ELSE 0 END) AS quarantine_count,"
         " SUM(CASE WHEN status IN ('PENDING','EXTRACTING','DOWNLOADING','POSTPROCESSING') THEN 1 ELSE 0 END) AS pending_count,"
         " AVG(CASE WHEN status='COMPLETED' AND total_ms>0 THEN total_ms END) AS avg_track_ms,"
         " AVG(CASE WHEN status='COMPLETED' AND t_extract_ms>0 THEN t_extract_ms END) AS avg_extract_ms,"
         " AVG(CASE WHEN status='COMPLETED' AND t_download_ms>0 THEN t_download_ms END) AS avg_download_ms,"
         " AVG(CASE WHEN status='COMPLETED' AND t_ffmpeg_ms>0 THEN t_ffmpeg_ms END) AS avg_ffmpeg_ms FROM queue_items"
     ).fetchone()
-    causes = conn.execute("SELECT COALESCE(error_category,'UNKNOWN') AS category, COUNT(*) AS count, MAX(error_detail) AS last_detail FROM queue_items WHERE error_category IS NOT NULL AND error_category != '' GROUP BY error_category ORDER BY count DESC").fetchall()
-    failed = conn.execute("SELECT job_id,track_index,video_id,title,url,dest_dir,audio_format,status,error_category,error_detail,failed_stage,ytdlp_command,updated_at FROM queue_items WHERE status IN ('QUARANTINE','FAILED') OR (error_detail IS NOT NULL AND error_detail != '') ORDER BY updated_at DESC, id DESC LIMIT 50").fetchall()
+    causes = conn.execute("SELECT COALESCE(error_category,'UNKNOWN') AS category, COUNT(*) AS count, MAX(error_detail) AS last_detail FROM queue_items WHERE status IN ('QUARANTINE','FAILED') AND error_category IS NOT NULL AND error_category != '' GROUP BY error_category ORDER BY count DESC").fetchall()
+    failed = conn.execute("SELECT job_id,track_index,video_id,title,url,dest_dir,audio_format,status,error_category,error_detail,failed_stage,ytdlp_command,updated_at FROM queue_items WHERE status IN ('QUARANTINE','FAILED') ORDER BY updated_at DESC, id DESC LIMIT 50").fetchall()
     return agg, causes, failed
 
 
@@ -284,6 +284,27 @@ class SqlitePersistenceAdapter:
                 conn.execute("UPDATE queue_items SET status='PENDING', error_category=NULL, error_detail=NULL, latency_state='HEALTHY', updated_at=? WHERE status IN ('QUARANTINE', 'FAILED')", (time.time(),))
                 conn.commit()
         return [dict(r) for r in rows]
+
+    def dismiss_failed_item(self, *, job_id: str | None = None, video_id: str | None = None, url: str | None = None) -> int:
+        """Delete matching QUARANTINE/FAILED queue_items so failure counts and success rate stay consistent."""
+        clauses = ["status IN ('QUARANTINE', 'FAILED')"]
+        params: list[Any] = []
+        if job_id:
+            clauses.append("job_id = ?")
+            params.append(job_id)
+        if video_id:
+            clauses.append("video_id = ?")
+            params.append(video_id)
+        elif url:
+            clauses.append("url = ?")
+            params.append(url)
+        if len(params) == 0:
+            return 0
+        sql = f"DELETE FROM queue_items WHERE {' AND '.join(clauses)}"
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(sql, tuple(params))
+            conn.commit()
+            return int(cur.rowcount or 0)
 
     def clear_non_completed_queue(self) -> int:
         """Delete all non-completed queue_items and jobs while preserving completed tracks."""

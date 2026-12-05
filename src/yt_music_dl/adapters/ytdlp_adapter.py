@@ -635,6 +635,38 @@ class YtDlpAdapter:
             "title": str(sc_entry.get("title") or title),
         }
 
+    def _resolve_track_metadata_for_search(
+        self,
+        *,
+        request: DownloadRequest,
+        capture_logger: _YtdlpCaptureLogger,
+    ) -> tuple[str, str, str]:
+        """Resolve (title, artist, track_id) from request metadata or lightweight extract."""
+        meta0 = _first_track_metadata(request)
+        title = str(meta0.get("title") or "").strip()
+        artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
+        track_id = str(meta0.get("id") or "track")
+        if title or request.url.lower().startswith(("ytsearch", "scsearch")):
+            return title, artist, track_id
+        flat_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extractor_args": {"youtube": {"player_client": ["android_vr", "ios"]}},
+            "logger": capture_logger,
+        }
+        try:
+            with self._ydl_factory(flat_opts) as ydl:
+                info = ydl.extract_info(request.url, download=False)
+            if isinstance(info, dict):
+                raw_title = str(info.get("title") or "").strip()
+                title = clean_track_title(raw_title) or raw_title
+                artist = str(info.get("artist") or info.get("uploader") or "").strip()
+                track_id = str(info.get("id") or track_id)
+        except Exception:
+            pass
+        return title, artist, track_id
+
     def _escalate_direct_url_via_search(
         self,
         *,
@@ -648,12 +680,12 @@ class YtDlpAdapter:
         """Step 4 (ytsearch5) and Step 5 (scsearch5) fallback when direct URL fails."""
         if staging_dir is None:
             return None
-        meta0 = _first_track_metadata(request)
-        title = str(meta0.get("title") or "").strip()
+        title, artist, track_id = self._resolve_track_metadata_for_search(
+            request=request,
+            capture_logger=capture_logger,
+        )
         if not title:
             return None
-        artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
-        track_id = str(meta0.get("id") or "track")
         yt_query, sc_query = self._prepare_search_queries(title, artist)
         track_opts = self._build_search_track_options(
             orig_index=1, playlist_folder=None, staging_dir=staging_dir, base_opts=opts
@@ -2471,6 +2503,52 @@ class YtDlpAdapter:
         if release_date:
             result["release_date"] = release_date
         return result
+
+    def search_alternatives(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Search YouTube Music / YouTube for alternative tracks matching a query."""
+        cleaned = _clean_search_title(query) or query.strip()
+        if not cleaned:
+            return []
+        search_url = f"ytsearch{max(1, min(limit, 8))}:{cleaned}"
+        flat_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extract_flat": "in_playlist",
+            "ignoreerrors": True,
+        }
+        try:
+            with self._ydl_factory(flat_opts) as ydl:
+                info = ydl.extract_info(search_url, download=False)
+        except Exception:
+            return []
+        if not isinstance(info, dict):
+            return []
+        entries = info.get("entries") or []
+        results: list[dict[str, Any]] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            vid = str(entry.get("id") or "").strip()
+            if not vid:
+                continue
+            title = clean_track_title(str(entry.get("title") or "")) or str(entry.get("title") or vid)
+            artist = str(entry.get("artist") or entry.get("uploader") or entry.get("channel") or "").strip()
+            duration = entry.get("duration")
+            thumb = _pick_thumbnail_url(entry)
+            results.append(
+                {
+                    "id": vid,
+                    "title": title,
+                    "artist": artist,
+                    "duration": duration,
+                    "url": f"https://music.youtube.com/watch?v={vid}",
+                    "thumbnail_url": thumb,
+                }
+            )
+            if len(results) >= limit:
+                break
+        return results
 
     def preview(self, url: str, *, refresh: bool = False) -> dict[str, Any]:
         """Extract metadata for a YouTube video or playlist without downloading.

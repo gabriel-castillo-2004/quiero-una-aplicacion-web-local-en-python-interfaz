@@ -308,6 +308,33 @@ def _handle_clear_queue(job_manager: JobManager) -> tuple[Response, int]:
     return jsonify({"ok": True, **result}), 200
 
 
+def _handle_pause_queue(job_manager: JobManager, paused: bool) -> tuple[Response, int]:
+    fn = getattr(job_manager, "pause_queue" if paused else "resume_queue", None)
+    if callable(fn):
+        fn()
+    return jsonify({"ok": True, "paused": paused}), 200
+
+
+def _handle_prioritize_job(job_manager: JobManager, job_id: str) -> tuple[Response, int]:
+    fn = getattr(job_manager, "prioritize_job", None)
+    prioritized = bool(fn(job_id)) if callable(fn) else False
+    return jsonify({"ok": True, "job_id": job_id, "prioritized": prioritized}), 200
+
+
+def _handle_search_alternative(job_manager: JobManager) -> tuple[Response, int]:
+    payload = _get_json_payload()
+    title = str(payload.get("title") or "").strip()
+    artist = str(payload.get("artist") or "").strip()
+    raw_query = str(payload.get("query") or "").strip()
+    query = f"{artist} {title}".strip() if artist and title else (title or raw_query)
+    if not query:
+        return jsonify({"results": []}), 200
+    downloader = getattr(job_manager, "_downloader", None)
+    search_fn = getattr(downloader, "search_alternatives", None)
+    results = search_fn(query, limit=5) if callable(search_fn) else []
+    return jsonify({"results": results}), 200
+
+
 def _handle_get_job(job_manager: JobManager, job_id: str) -> tuple[Response, int]:
     job = job_manager.get_job(job_id)
     if job is None:
@@ -336,8 +363,12 @@ def create_downloads_blueprint(
         ("/api/jobs", "create_job", lambda: _handle_create_job(job_manager, fs), ["POST"]),
         ("/api/jobs/clear-failed", "clear_failed_jobs", lambda: _handle_clear_failed_jobs(job_manager), ["POST"]),
         ("/api/queue/clear", "clear_queue", lambda: _handle_clear_queue(job_manager), ["POST"]),
+        ("/api/queue/pause", "pause_queue", lambda: _handle_pause_queue(job_manager, True), ["POST"]),
+        ("/api/queue/resume", "resume_queue", lambda: _handle_pause_queue(job_manager, False), ["POST"]),
+        ("/api/search-alternative", "search_alternative", lambda: _handle_search_alternative(job_manager), ["POST"]),
         ("/api/jobs", "list_jobs", lambda: _handle_list_jobs(job_manager), ["GET"]),
         ("/api/jobs/<job_id>", "get_job", lambda job_id: _handle_get_job(job_manager, job_id), ["GET"]),
+        ("/api/jobs/<job_id>/prioritize", "prioritize_job", lambda job_id: _handle_prioritize_job(job_manager, job_id), ["POST"]),
         ("/api/jobs/<job_id>/retry", "retry_job", lambda job_id: _handle_retry_job(job_manager, job_id), ["POST"]),
         ("/api/jobs/<job_id>/cancel", "cancel_job", lambda job_id: _handle_cancel_job(job_manager, job_id), ["POST"]),
         ("/api/jobs/<job_id>/audio/<int:index>", "stream_job_audio",

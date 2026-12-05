@@ -1,0 +1,202 @@
+{
+  "project_id": "quiero-una-aplicacion-web-local-en-python-interfaz",
+  "updated_at": "2026-12-05T17:37:13.386127+00:00",
+  "modules_summary": [
+    {
+      "path": "index.html",
+      "lines": 13
+    },
+    {
+      "path": "src/yt_music_dl/__init__.py",
+      "lines": 33
+    },
+    {
+      "path": "src/yt_music_dl/adapters/__init__.py",
+      "lines": 3
+    },
+    {
+      "path": "src/yt_music_dl/adapters/fs_adapter.py",
+      "lines": 125
+    },
+    {
+      "path": "src/yt_music_dl/adapters/sqlite_adapter.py",
+      "lines": 324
+    },
+    {
+      "path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+      "lines": 2591
+    },
+    {
+      "path": "src/yt_music_dl/app.py",
+      "lines": 228
+    },
+    {
+      "path": "src/yt_music_dl/controllers/__init__.py",
+      "lines": 56
+    },
+    {
+      "path": "src/yt_music_dl/controllers/downloads_controller.py",
+      "lines": 350
+    },
+    {
+      "path": "src/yt_music_dl/controllers/library_controller.py",
+      "lines": 341
+    },
+    {
+      "path": "src/yt_music_dl/controllers/preview_controller.py",
+      "lines": 80
+    },
+    {
+      "path": "src/yt_music_dl/controllers/system_controller.py",
+      "lines": 289
+    },
+    {
+      "path": "src/yt_music_dl/controllers/telemetry_controller.py",
+      "lines": 110
+    },
+    {
+      "path": "src/yt_music_dl/event_bus.py",
+      "lines": 91
+    },
+    {
+      "path": "src/yt_music_dl/job_manager.py",
+      "lines": 1426
+    },
+    {
+      "path": "src/yt_music_dl/models.py",
+      "lines": 212
+    },
+    {
+      "path": "src/yt_music_dl/ports.py",
+      "lines": 111
+    },
+    {
+      "path": "src/yt_music_dl/services/__init__.py",
+      "lines": 22
+    },
+    {
+      "path": "src/yt_music_dl/services/library_curator.py",
+      "lines": 111
+    },
+    {
+      "path": "src/yt_music_dl/services/media_integrity.py",
+      "lines": 179
+    },
+    {
+      "path": "src/yt_music_dl/services/resilience_guard.py",
+      "lines": 128
+    },
+    {
+      "path": "src/yt_music_dl/services/storage_manager.py",
+      "lines": 113
+    },
+    {
+      "path": "src/yt_music_dl/static/app.js",
+      "lines": 3031
+    },
+    {
+      "path": "src/yt_music_dl/static/styles.css",
+      "lines": 1672
+    },
+    {
+      "path": "src/yt_music_dl/templates/index.html",
+      "lines": 469
+    }
+  ],
+  "contracts": {},
+  "thermometer_findings": [
+    {
+      "dimension": "architecture",
+      "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+      "line": 1,
+      "severity": "high",
+      "message": "Archivo monolítico (2591 líneas > 350)."
+    },
+    {
+      "dimension": "architecture",
+      "file_path": "src/yt_music_dl/app.py",
+      "line": 81,
+      "severity": "medium",
+      "message": "Ruta/controlador acoplado directamente a SQL o subprocesos."
+    },
+    {
+      "dimension": "architecture",
+      "file_path": "src/yt_music_dl/job_manager.py",
+      "line": 1,
+      "severity": "high",
+      "message": "Archivo monolítico (1426 líneas > 350)."
+    },
+    {
+      "dimension": "architecture",
+      "file_path": "src/yt_music_dl/static/app.js",
+      "line": 1,
+      "severity": "high",
+      "message": "Archivo monolítico (3031 líneas > 350)."
+    },
+    {
+      "dimension": "clean_code",
+      "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+      "line": 804,
+      "severity": "medium",
+      "message": "Función '_handle_extract_exception' demasiado larga (56 líneas > 45)."
+    },
+    {
+      "dimension": "clean_code",
+      "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+      "line": 924,
+      "severity": "medium",
+      "message": "Función '_extract_info_with_retries' demasiado larga (70 líneas > 45)."
+    },
+    {
+      "dimension": "clean_code",
+      "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+      "line": 924,
+      "severity": "medium",
+      "message": "Anidación excesiva (4 niveles > 3) en '_extract_info_with_retries'."
+    },
+    {
+      "dimension": "clean_code",
+      "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+      "line": 995,
+      "severity": "medium",
+      "message": "Función '_handle_missing_playlist_entry' demasiado larga (65 líneas > 45)."
+    },
+    {
+      "dimension": "resilience",
+      "file_path": "src/yt_music_dl/adapters/ytdlp_adapter.py",
+      "line": 1939,
+      "severity": "high",
+      "message": "Llamada HTTP o subproceso sin parámetro 'timeout' explícito."
+    },
+    {
+      "dimension": "resilience",
+      "file_path": "src/yt_music_dl/app.py",
+      "line": 124,
+      "severity": "high",
+      "message": "Llamada HTTP o subproceso sin parámetro 'timeout' explícito."
+    },
+    {
+      "dimension": "observability",
+      "file_path": "__pycache__/conftest.cpython-312-pytest-9.2.0.pyc",
+      "line": 1,
+      "severity": "low",
+      "message": "Se detectaron 56 archivo(s) temporales/binarios en el workspace."
+    }
+  ],
+  "thermometer_scores": {
+    "architecture": 47,
+    "clean_code": 15,
+    "resilience": 80,
+    "testing": 100,
+    "observability": 70
+  },
+  "data_constraints": [
+    "Preservar 100% funcionalidad existente y datos en SQLite/archivos locales.",
+    "No eliminar archivos de usuario ni modificar pruebas protegidas."
+  ],
+  "recent_lessons": [
+    "Squad paralelo fusionó 8 rama(s).",
+    "Squad paralelo fusionó 7 rama(s).",
+    "Squad paralelo fusionó 16 rama(s)."
+  ]
+}

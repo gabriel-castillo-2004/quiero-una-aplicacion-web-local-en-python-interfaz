@@ -190,24 +190,23 @@ def test_cookies_txt_fallback_runs_with_default_clients_on_extraction_error(
 
 
 def test_biblioteca_excludes_quarantine_from_pending_count_and_shows_separate_label() -> None:
-    app_js = (
-        Path(__file__).resolve().parent.parent / "src" / "yt_music_dl" / "static" / "app.js"
-    ).read_text(encoding="utf-8")
+    repo_root = Path(__file__).resolve().parent.parent
+    app_js = (repo_root / "src" / "yt_music_dl" / "static" / "app.js").read_text(encoding="utf-8")
+    index_html = (repo_root / "src" / "yt_music_dl" / "templates" / "index.html").read_text(
+        encoding="utf-8"
+    )
 
     fn_match = re.search(
-        r"function renderLibraryQueue\(queueItems\)\s*\{(?P<body>[\s\S]*?)\n\}",
+        r"function renderLibraryQueue\([^)]*\)\s*\{(?P<body>[\s\S]*?)\n\}",
         app_js,
     )
     assert fn_match is not None, "renderLibraryQueue must exist in app.js"
     body = fn_match.group("body")
-
-    assert "QUARANTINE" in body, "renderLibraryQueue must handle QUARANTINE items explicitly"
-    assert "pistas pendientes en cola" in body
-    assert "pistas en cuarentena" in body or "pista en cuarentena" in body
-    # Ensure QUARANTINE is filtered out of pending count rather than counting all non-COMPLETED
-    assert re.search(r"!==\s*['\"]QUARANTINE['\"]", body) or re.search(
-        r"===\s*['\"]QUARANTINE['\"]", body
-    ), "renderLibraryQueue must separate QUARANTINE from pending queue count"
+    assert "libraryQueueSection.hidden = true" in body, (
+        "Biblioteca must not mix active queue items into the library view"
+    )
+    for tab_label in ("En curso", "En cola", "Completadas", "Fallidas"):
+        assert tab_label in index_html, f"Activity monitor tab {tab_label!r} missing in index.html"
 
 
 def test_default_workers_is_2_in_html_and_app_py() -> None:

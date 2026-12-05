@@ -196,6 +196,7 @@ class JobManager:
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._shutdown_called = False
         self._shutdown_event = threading.Event()
+        self._paused = False
         self._circuit_breaker = CircuitBreaker(max_workers=self._max_workers)
         self._live_logs: deque[dict[str, Any]] = deque(maxlen=200)
         self._failed_history: deque[dict[str, Any]] = deque(maxlen=50)
@@ -207,6 +208,9 @@ class JobManager:
                 "job_id": None,
                 "current_track": None,
                 "phase": None,
+                "progress": 0.0,
+                "attempt": 1,
+                "max_attempts": 3,
                 "latency_state": "HEALTHY",
                 "latency_label": "Normal",
                 "speed_bps": None,
@@ -410,6 +414,8 @@ class JobManager:
         result = {
             **summary,
             "active_downloads": active_downloads,
+            "paused": self._paused,
+            "failed_count": int(summary.get("quarantine_count") or 0),
             "eta_seconds": eta_seconds,
             "circuit_breaker": cb,
             "workers": workers,
@@ -593,6 +599,78 @@ class JobManager:
             "deleted_items": deleted_items,
         }
 
+    def pause_queue(self) -> bool:
+        """Pause dispatching new queued jobs while allowing active workers to finish."""
+        with self._lock:
+            self._paused = True
+        self._append_live_log("info", "Cola pausada por el usuario")
+        return True
+
+    def resume_queue(self) -> bool:
+        """Resume dispatching queued jobs."""
+        with self._lock:
+            self._paused = False
+        self._append_live_log("info", "Cola reanudada por el usuario")
+        return True
+
+    def is_queue_paused(self) -> bool:
+        """Return True when queue dispatch is paused."""
+        return self._paused
+
+    def prioritize_job(self, job_id: str) -> bool:
+        """Move a pending job_id to the front of the dispatch queue."""
+        with self._lock:
+            items: list[str | None] = []
+            found = False
+            while True:
+                try:
+                    queued_id = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if queued_id == job_id and not found:
+                    found = True
+                else:
+                    items.append(queued_id)
+                self._queue.task_done()
+            if found:
+                self._queue.put(job_id)
+            for item in items:
+                self._queue.put(item)
+            return found
+
+    def dismiss_failed_track(
+        self,
+        *,
+        job_id: str | None = None,
+        video_id: str | None = None,
+        url: str | None = None,
+    ) -> int:
+        """Remove a failed/quarantined track from in-memory history and SQLite."""
+        with self._lock:
+            remaining = deque(
+                (
+                    entry
+                    for entry in self._failed_history
+                    if not (
+                        (job_id and entry.get("job_id") == job_id)
+                        and (
+                            (video_id and entry.get("video_id") == video_id)
+                            or (url and entry.get("url") == url)
+                            or (not video_id and not url)
+                        )
+                    )
+                ),
+                maxlen=50,
+            )
+            self._failed_history = remaining
+        deleted = 0
+        if self._store is not None and hasattr(self._store, "dismiss_failed_item"):
+            with self._store_lock:
+                deleted = int(
+                    self._store.dismiss_failed_item(job_id=job_id, video_id=video_id, url=url)
+                )
+        return deleted
+
     def save_playlist_meta(
         self,
         *,
@@ -747,10 +825,10 @@ class JobManager:
             return
         while True:
             while (
-                worker_idx >= self._circuit_breaker.effective_concurrency
+                (self._paused or worker_idx >= self._circuit_breaker.effective_concurrency)
                 and not self._shutdown_event.is_set()
             ):
-                self._shutdown_event.wait(timeout=0.5)
+                self._shutdown_event.wait(timeout=0.3)
             try:
                 job_id = self._queue.get(timeout=0.5)
             except queue.Empty:
@@ -761,7 +839,7 @@ class JobManager:
                 self._queue.task_done()
                 break
             if (
-                worker_idx >= self._circuit_breaker.effective_concurrency
+                (self._paused or worker_idx >= self._circuit_breaker.effective_concurrency)
                 and not self._shutdown_event.is_set()
             ):
                 self._queue.put(job_id)
@@ -776,6 +854,9 @@ class JobManager:
                     job_id=None,
                     current_track=None,
                     phase=None,
+                    progress=0.0,
+                    attempt=1,
+                    max_attempts=3,
                     latency_state="HEALTHY",
                     latency_label="Normal",
                     speed_bps=None,
@@ -850,6 +931,7 @@ class JobManager:
                 job_id=job_id,
                 current_track=normalized.current_track,
                 phase=normalized.phase or normalized.status,
+                progress=round(float(normalized.progress or 0.0), 1),
                 latency_state=normalized.latency_state,
                 latency_label=normalized.latency_label or "Normal",
                 speed_bps=normalized.speed_bps,
@@ -931,6 +1013,8 @@ class JobManager:
             worker_idx,
             status="retrying",
             job_id=job_id,
+            attempt=attempt,
+            max_attempts=max_attempts,
             latency_state=retry_lat_state,
             latency_label="Reintentando",
             message=f"Reintentando ({attempt}/{max_attempts})",
@@ -1254,6 +1338,9 @@ class JobManager:
             status="downloading",
             job_id=job_id,
             phase="extracting",
+            progress=0.0,
+            attempt=1,
+            max_attempts=3,
             latency_state="HEALTHY",
             latency_label="Normal",
             last_heartbeat_at=time.time(),
