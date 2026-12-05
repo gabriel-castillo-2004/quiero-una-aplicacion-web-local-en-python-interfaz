@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import queue
+import tempfile
 import threading
 import time
 import uuid
@@ -1320,9 +1322,11 @@ class JobManager:
         missing_ids = sorted(vid for vid in known_ids if vid not in existing_ids)
         if not missing_ids:
             return
-        with archive_path.open("a", encoding="utf-8") as fh:
-            for vid in missing_ids:
-                fh.write(f"youtube {vid}\n")
+        existing_content = archive_path.read_text(encoding="utf-8") if archive_path.is_file() else ""
+        if existing_content and not existing_content.endswith("\n"):
+            existing_content += "\n"
+        appended = "".join(f"youtube {vid}\n" for vid in missing_ids)
+        self._atomic_write_text(archive_path, existing_content + appended)
 
     def _promote_staged_audio(self, staging_dir: Path, dest_dir: Path) -> list[Path]:
         promoted: list[Path] = []
@@ -1366,7 +1370,29 @@ class JobManager:
             else:
                 track_names = [t.name for t in tracks]
             lines = ["#EXTM3U", *track_names]
-            m3u_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            JobManager._atomic_write_text(m3u_path, "\n".join(lines) + "\n")
+
+    @staticmethod
+    def _atomic_write_text(target: Path, content: str) -> None:
+        """Write text to a temporary file in the same directory and atomically replace target."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write(content)
+            os.replace(tmp_path, target)
+        except Exception:
+            if tmp_path is not None and tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            raise
 
     def _transition_and_publish(
         self,
