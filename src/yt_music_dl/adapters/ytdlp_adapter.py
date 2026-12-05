@@ -1944,7 +1944,7 @@ class YtDlpAdapter:
                     timeout=300,
                 )
             except subprocess.TimeoutExpired:
-                return "FFmpeg error (timeout)"
+                return "FFmpeg error (timeout after 300s)"
 
         if res.returncode != 0:
             return f"FFmpeg error (exit {res.returncode})"
