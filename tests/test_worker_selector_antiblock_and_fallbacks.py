@@ -5,12 +5,12 @@ tv,web player_client fallback before scsearch1:.
 
 from __future__ import annotations
 
-from html.parser import HTMLParser
-from pathlib import Path
 import re
 import sys
 import threading
 import time
+from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -515,7 +515,7 @@ def test_ytdlp_adapter_retries_tv_web_client_before_scsearch1_on_failed_extract(
         lambda: False,
     )
 
-    dl_attempts = [(u, c) for u, c in attempts if u.startswith("ytsearch5:") or u.startswith("scsearch5:")]
+    dl_attempts = [(u, c) for u, c in attempts if u.startswith(("ytsearch5:", "scsearch5:"))]
     assert len(dl_attempts) == 2
     assert dl_attempts[0][0].startswith("ytsearch5:")
     assert dl_attempts[0][1] == ["android_vr", "ios"]
@@ -585,7 +585,7 @@ def test_ytdlp_adapter_falls_back_to_scsearch1_after_tv_web_also_fails(
         lambda: False,
     )
 
-    dl_attempts = [(u, c) for u, c in attempts if u.startswith("ytsearch5:") or u.startswith("scsearch5:")]
+    dl_attempts = [(u, c) for u, c in attempts if u.startswith(("ytsearch5:", "scsearch5:"))]
     assert len(dl_attempts) == 3
     assert dl_attempts[0][0].startswith("ytsearch5:") and dl_attempts[0][1] == ["android_vr", "ios"]
     assert dl_attempts[1][0].startswith("ytsearch5:") and dl_attempts[1][1] == ["tv", "web"]

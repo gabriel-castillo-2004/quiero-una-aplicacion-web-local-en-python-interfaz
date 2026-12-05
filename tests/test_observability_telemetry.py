@@ -5,11 +5,11 @@ circuit breaker, quarantine, and telemetry/diagnostics endpoints.
 
 from __future__ import annotations
 
-from pathlib import Path
 import sqlite3
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
@@ -119,7 +119,7 @@ def test_sqlite_preserves_existing_tables_and_adds_queue_items(tmp_path: Path) -
         assert tr_row is not None
 
         cols = {row[1] for row in conn.execute("PRAGMA table_info(queue_items)").fetchall()}
-        for required_col in {
+        for required_col in (
             "status",
             "t_extract_ms",
             "t_download_ms",
@@ -127,7 +127,7 @@ def test_sqlite_preserves_existing_tables_and_adds_queue_items(tmp_path: Path) -
             "total_ms",
             "error_category",
             "error_detail",
-        }:
+        ):
             assert required_col in cols, f"Missing column {required_col} in queue_items"
 
 
@@ -211,7 +211,7 @@ def test_quarantine_after_three_failures_without_stopping_queue(tmp_path: Path) 
                 tracks=(TrackResult(track_id="good1", title="Good", status="downloaded", file_path=str(out_file)),),
             )
 
-    app, _, manager, db_path = _make_test_app(tmp_path, downloader=_QuarantineDownloader())
+    _app, _, manager, db_path = _make_test_app(tmp_path, downloader=_QuarantineDownloader())
     dest_dir = tmp_path / "music"
     dest_dir.mkdir()
 
@@ -228,7 +228,7 @@ def test_quarantine_after_three_failures_without_stopping_queue(tmp_path: Path) 
         quality="192",
     )
 
-    bad_job = manager.submit_job(bad_req)
+    manager.submit_job(bad_req)
     good_job = manager.submit_job(good_req)
 
     deadline = time.monotonic() + 5.0
@@ -362,7 +362,11 @@ def test_cover_cache_persistence_and_dedup(tmp_path: Path) -> None:
 
 
 def test_watchdog_aborts_stalled_download_and_allows_advancing_track(tmp_path: Path) -> None:
-    from yt_music_dl.adapters.ytdlp_adapter import FatalDownloadError, StalledDownloadError, YtDlpAdapter
+    from yt_music_dl.adapters.ytdlp_adapter import (
+        FatalDownloadError,
+        StalledDownloadError,
+        YtDlpAdapter,
+    )
 
     stalled_snapshots: list[ProgressSnapshot] = []
 

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections import deque
-from typing import Any, Iterator
 import copy
 import json
 import queue
 import threading
+from collections import deque
+from collections.abc import Iterator
+from typing import Any
 
 from yt_music_dl.models import TERMINAL_STATUSES
 

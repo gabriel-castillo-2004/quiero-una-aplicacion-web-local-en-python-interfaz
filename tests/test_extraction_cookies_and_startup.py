@@ -4,11 +4,11 @@ Biblioteca quarantine separation, default 2 workers, and background yt-dlp auto-
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -19,10 +19,9 @@ if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 import yt_music_dl.adapters.ytdlp_adapter as ytdlp_adapter_mod
-from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter
 import yt_music_dl.app as app_mod
+from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter
 from yt_music_dl.models import DownloadRequest
-
 
 # ---------------------------------------------------------------------------
 # 1. No playlistend / playlist_end in ytsearch5 and scsearch5

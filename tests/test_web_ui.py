@@ -11,10 +11,6 @@ Verifies that:
 
 from __future__ import annotations
 
-from html.parser import HTMLParser
-from http.client import HTTPConnection
-from pathlib import Path
-from urllib.parse import urljoin, urlparse
 import json
 import os
 import re
@@ -22,7 +18,10 @@ import socket
 import subprocess
 import sys
 import time
-
+from html.parser import HTMLParser
+from http.client import HTTPConnection
+from pathlib import Path
+from urllib.parse import urljoin, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 

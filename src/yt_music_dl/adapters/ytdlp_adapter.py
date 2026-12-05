@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 import copy
 import logging
-from pathlib import Path
-from typing import Any, Callable
 import re
 import shutil
 import subprocess
 import threading
 import time
+from collections import OrderedDict
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 

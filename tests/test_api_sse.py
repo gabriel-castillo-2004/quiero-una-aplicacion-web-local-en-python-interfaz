@@ -5,10 +5,10 @@ All tests run completely offline using Flask's test_client(), tmp_path, and mock
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
-import sys
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:

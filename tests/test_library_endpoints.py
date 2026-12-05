@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
-import sys
 
 import pytest
 
@@ -197,8 +197,9 @@ def test_library_ui_includes_library_panel_and_html5_audio_player(tmp_path: Path
 
 def test_enqueuing_playlist_immediately_creates_library_card(tmp_path: Path) -> None:
     import threading
+
     from yt_music_dl.adapters.sqlite_adapter import SqlitePersistenceAdapter
-    from yt_music_dl.models import DownloadManifest, TrackResult
+    from yt_music_dl.models import DownloadManifest
 
     release_event = threading.Event()
 

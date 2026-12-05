@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any, Callable, Iterable, Protocol, runtime_checkable
 import queue
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
 
 from yt_music_dl.models import DownloadManifest, DownloadRequest, JobState, ProgressSnapshot
 

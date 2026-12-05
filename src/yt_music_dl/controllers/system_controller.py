@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
 import shutil
 import sys
+from pathlib import Path
+from typing import Any
 
 from flask import Blueprint, Flask, Response, jsonify, render_template, request
 

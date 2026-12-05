@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any, Iterable, cast
 import json
 import sqlite3
 import threading
 import time
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any, cast
 
 from yt_music_dl.models import (
     AudioFormat,
@@ -18,7 +19,6 @@ from yt_music_dl.models import (
     ProgressSnapshot,
     TrackResult,
 )
-
 
 _SCHEMA_DDL: tuple[str, ...] = (
     """

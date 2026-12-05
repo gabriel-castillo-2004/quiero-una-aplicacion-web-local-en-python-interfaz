@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -20,7 +20,6 @@ from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter
 from yt_music_dl.event_bus import InMemoryEventBus
 from yt_music_dl.job_manager import JobManager
 from yt_music_dl.models import DownloadRequest
-
 
 _MIN_MP3_BYTES = 100 * 1024  # 100 KB
 

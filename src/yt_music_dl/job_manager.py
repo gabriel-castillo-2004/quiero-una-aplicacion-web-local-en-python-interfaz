@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections import deque
-from dataclasses import replace
-from pathlib import Path
 import queue
 import threading
 import time
-from typing import Any, Callable, cast
 import uuid
+from collections import deque
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, cast
 
 from yt_music_dl.adapters.ytdlp_adapter import (
     CancelledDownloadError,
@@ -378,7 +379,7 @@ class JobManager:
         health_state = "HEALTHY"
         health_label = "Saludable"
         if cb["state"] == "OPEN":
-            rem_s = max(0, int(round(float(cb.get("cooldown_remaining_s") or cb.get("cooldown_seconds") or 0))))
+            rem_s = max(0, round(float(cb.get("cooldown_remaining_s") or cb.get("cooldown_seconds") or 0)))
             health_state = "COOLDOWN"
             health_label = f"Enfriamiento YouTube · {rem_s}s"
         elif stalled_worker:

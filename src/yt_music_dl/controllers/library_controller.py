@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any, cast
 import mimetypes
 import re
+from pathlib import Path
+from typing import Any, cast
 
 from flask import Blueprint, Response, jsonify, request, send_file
 

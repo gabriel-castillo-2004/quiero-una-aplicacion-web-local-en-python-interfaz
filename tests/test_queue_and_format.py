@@ -5,11 +5,11 @@ All tests run offline using Flask's test_client(), tmp_path, and mocked yt-dlp.
 
 from __future__ import annotations
 
+import sys
+import time
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
-import sys
-import time
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
@@ -224,8 +224,7 @@ def test_job_manager_runs_concurrent_pool_bounded_by_max_workers(tmp_path: Path)
 
             with active_lock:
                 active_count += 1
-                if active_count > max_observed_active:
-                    max_observed_active = active_count
+                max_observed_active = max(max_observed_active, active_count)
                 if active_count >= 2:
                     two_running.set()
 

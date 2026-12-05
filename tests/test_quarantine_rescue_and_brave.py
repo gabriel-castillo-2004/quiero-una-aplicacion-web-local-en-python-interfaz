@@ -5,11 +5,11 @@ and Telemetry quarantine/failed rescue.
 
 from __future__ import annotations
 
-from pathlib import Path
 import sqlite3
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 

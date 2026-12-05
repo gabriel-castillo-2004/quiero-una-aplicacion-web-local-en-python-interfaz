@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
@@ -17,7 +17,7 @@ from yt_music_dl.adapters.ytdlp_adapter import _build_yt_search_match_filter
 from yt_music_dl.app import create_app
 from yt_music_dl.event_bus import InMemoryEventBus
 from yt_music_dl.job_manager import JobManager
-from yt_music_dl.models import DownloadManifest, DownloadRequest, TrackResult
+from yt_music_dl.models import DownloadManifest, DownloadRequest
 
 
 class _StubPreflight:
@@ -139,7 +139,7 @@ def test_downloads_ui_deduplicates_resumed_playlist_progress_bar(tmp_path: Path)
 
 
 def test_engine_health_stalled_only_when_all_active_workers_exceed_90s(tmp_path: Path) -> None:
-    app, manager = _make_test_app(tmp_path)
+    _app, manager = _make_test_app(tmp_path)
     try:
         now = time.time()
         with manager._lock:

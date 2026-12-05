@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
-import os
-import sys
 
 import pytest
 
@@ -234,9 +234,11 @@ def test_promote_file_raises_when_resolved_target_escapes_dest_dir(tmp_path: Pat
             return outside / "escaped.mp3"
         return original_resolve(self, strict=strict)
 
-    with patch.object(Path, "resolve", fake_resolve):
-        with pytest.raises(ValueError, match="outside destination"):
-            fs.promote_file(src_file, dest)
+    with (
+        patch.object(Path, "resolve", fake_resolve),
+        pytest.raises(ValueError, match="outside destination"),
+    ):
+        fs.promote_file(src_file, dest)
 
     assert src_file.exists()
     assert not (outside / "escaped.mp3").exists()

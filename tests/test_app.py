@@ -6,13 +6,6 @@ runtimes, network access, or reading/modifying src/.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from http.client import HTTPConnection
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from typing import Any, Callable
-from unittest.mock import MagicMock
-from urllib.parse import parse_qs, urlparse
 import json
 import queue
 import re
@@ -21,9 +14,16 @@ import shutil
 import threading
 import time
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Domain & Service Reference Contracts Under Acceptance Test
@@ -629,7 +629,7 @@ def _make_http_server(
     class AppHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: Any) -> None:
             return
 
         def _is_same_origin(self) -> bool:
@@ -650,7 +650,7 @@ def _make_http_server(
             self.wfile.write(body)
             self.close_connection = True
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             if self.path == "/api/health":
                 ok = ffmpeg_available_fn()
                 self._send_json(
@@ -674,7 +674,7 @@ def _make_http_server(
                 self.end_headers()
 
                 def write_sse(event_name: str, data: dict[str, Any]) -> None:
-                    frame = f"event: {event_name}\ndata: {json.dumps(data)}\n\n".encode("utf-8")
+                    frame = f"event: {event_name}\ndata: {json.dumps(data)}\n\n".encode()
                     self.wfile.write(frame)
                     self.wfile.flush()
 
@@ -692,7 +692,7 @@ def _make_http_server(
 
             self._send_json(404, {"error": "Not found"})
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             if self.path != "/api/jobs":
                 self._send_json(404, {"error": "Not found"})
                 return

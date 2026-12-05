@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
 import shutil
 import uuid
+from pathlib import Path
+from typing import Any
 
 from yt_music_dl.validation import sanitize_filename
 

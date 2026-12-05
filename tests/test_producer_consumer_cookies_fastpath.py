@@ -5,12 +5,12 @@ fast-path ytsearch1: before ytsearch5:/scsearch3: fallback.
 
 from __future__ import annotations
 
-from html.parser import HTMLParser
-from pathlib import Path
 import sqlite3
 import sys
 import threading
 import time
+from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -25,7 +25,7 @@ from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter
 from yt_music_dl.app import create_app
 from yt_music_dl.event_bus import InMemoryEventBus
 from yt_music_dl.job_manager import JobManager
-from yt_music_dl.models import DownloadManifest, DownloadRequest, ProgressSnapshot, TrackResult
+from yt_music_dl.models import DownloadManifest, DownloadRequest, TrackResult
 
 
 class _StubPreflight:
