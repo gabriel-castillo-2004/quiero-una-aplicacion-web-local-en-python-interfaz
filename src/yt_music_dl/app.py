@@ -148,16 +148,13 @@ def _parse_int_env(
     return value
 
 
-def main() -> None:
-    """Start the local Waitress server strictly bound to 127.0.0.1."""
-    from waitress import serve
-
-    _trigger_ytdlp_auto_update()
-
-    fs = LocalFileSystemAdapter()
-    preflight = SystemPreflightAdapter()
-    downloader = YtDlpAdapter()
-    event_bus = InMemoryEventBus()
+def _create_runtime_job_manager(
+    *,
+    fs: FileSystemPort,
+    downloader: YtDlpAdapter,
+    event_bus: InMemoryEventBus,
+) -> JobManager:
+    """Build the runtime JobManager backed by local SQLite persistence."""
     staging_root = Path(tempfile.gettempdir()) / "yt_music_dl_staging"
     store_path = Path(
         os.environ.get("YT_MUSIC_DL_STATE_DB", str(Path.home() / ".yt_music_dl" / "state.db"))
@@ -170,13 +167,30 @@ def main() -> None:
         minimum=1,
         maximum=6,
     )
-    job_manager = JobManager(
+    return JobManager(
         downloader=downloader,
         fs=fs,
         event_bus=event_bus,
         staging_root=staging_root,
         store=store,
         max_workers=max_workers,
+    )
+
+
+def main() -> None:
+    """Start the local Waitress server strictly bound to 127.0.0.1."""
+    from waitress import serve
+
+    _trigger_ytdlp_auto_update()
+
+    fs = LocalFileSystemAdapter()
+    preflight = SystemPreflightAdapter()
+    downloader = YtDlpAdapter()
+    event_bus = InMemoryEventBus()
+    job_manager = _create_runtime_job_manager(
+        fs=fs,
+        downloader=downloader,
+        event_bus=event_bus,
     )
     app = create_app(
         job_manager=job_manager,
