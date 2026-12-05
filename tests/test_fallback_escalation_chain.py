@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -13,6 +13,8 @@ import pytest
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
+
+import itertools
 
 import yt_music_dl.adapters.ytdlp_adapter as ytdlp_adapter_mod
 from yt_music_dl.adapters.fs_adapter import LocalFileSystemAdapter
@@ -115,10 +117,9 @@ def test_direct_url_does_not_repeat_identical_attempts_and_escalates_all_five_st
 
     # No consecutive identical strategy calls
     signatures = [
-        (a["url"], tuple(a["player_client"] or ()), a["cookiefile"])
-        for a in recorded_attempts
+        (a["url"], tuple(a["player_client"] or ()), a["cookiefile"]) for a in recorded_attempts
     ]
-    for prev, curr in zip(signatures, signatures[1:]):
+    for prev, curr in itertools.pairwise(signatures):
         assert prev != curr, f"Repeated identical strategy attempt: {curr}"
 
     assert len(recorded_attempts) == 5

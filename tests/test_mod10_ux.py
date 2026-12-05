@@ -5,13 +5,13 @@ All tests run completely offline using Flask's test_client(), tmp_path, and mock
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock, patch
 import shutil
 import sys
 import time
 import types
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
@@ -154,12 +154,16 @@ def test_mod10_preview_playlist_returns_track_list_with_flat_extraction(tmp_path
         assert tracks[0]["index"] == 1
         assert tracks[0]["title"] == "Morning Coffee"
         assert tracks[0]["duration"] == 185
-        assert (tracks[0].get("thumbnail") or tracks[0].get("thumbnail_url")) == "https://i.ytimg.com/vi/vid1/hqdefault.jpg"
+        assert (
+            tracks[0].get("thumbnail") or tracks[0].get("thumbnail_url")
+        ) == "https://i.ytimg.com/vi/vid1/hqdefault.jpg"
 
         assert tracks[1]["index"] == 2
         assert tracks[1]["title"] == "Rainy Window"
         assert tracks[1]["duration"] == 240
-        assert (tracks[1].get("thumbnail") or tracks[1].get("thumbnail_url")) == "https://i.ytimg.com/vi/vid2/hqdefault.jpg"
+        assert (
+            tracks[1].get("thumbnail") or tracks[1].get("thumbnail_url")
+        ) == "https://i.ytimg.com/vi/vid2/hqdefault.jpg"
     finally:
         manager.shutdown()
 
@@ -241,7 +245,9 @@ def test_mod10_download_selected_playlist_tracks_configures_playlist_items(tmp_p
 # ---------------------------------------------------------------------------
 
 
-def test_mod10_ffmpeg_detection_reflects_shutil_which_in_preflight_and_health(tmp_path: Path) -> None:
+def test_mod10_ffmpeg_detection_reflects_shutil_which_in_preflight_and_health(
+    tmp_path: Path,
+) -> None:
     app, manager = _build_app(tmp_path, preflight=SystemPreflightAdapter())
     try:
         client = app.test_client()
@@ -269,7 +275,9 @@ def test_mod10_ffmpeg_detection_reflects_shutil_which_in_preflight_and_health(tm
         manager.shutdown()
 
 
-def test_health_endpoint_reports_partial_and_full_ffmpeg_ffprobe_availability(tmp_path: Path) -> None:
+def test_health_endpoint_reports_partial_and_full_ffmpeg_ffprobe_availability(
+    tmp_path: Path,
+) -> None:
     """Verify /api/health reports detailed status for present, partial, and missing ffmpeg/ffprobe."""
     app, manager = _build_app(tmp_path, preflight=SystemPreflightAdapter())
     try:
@@ -310,7 +318,14 @@ def test_health_endpoint_reports_partial_and_full_ffmpeg_ffprobe_availability(tm
             ),
         ]
 
-        for mapping, expected_status, expected_health, expected_avail, exp_ffmpeg, exp_ffprobe in scenarios:
+        for (
+            mapping,
+            expected_status,
+            expected_health,
+            expected_avail,
+            exp_ffmpeg,
+            exp_ffprobe,
+        ) in scenarios:
             with patch.object(shutil, "which", side_effect=lambda name, m=mapping: m.get(name)):
                 resp = client.get("/api/health")
                 assert resp.status_code == expected_status
@@ -355,9 +370,7 @@ def test_health_endpoint_reports_ytdlp_present_and_absent(tmp_path: Path) -> Non
         dest_dir = tmp_path / "downloads"
         dest_dir.mkdir()
 
-        fake_yt_dlp = types.SimpleNamespace(
-            version=types.SimpleNamespace(__version__="2025.10.22")
-        )
+        fake_yt_dlp = types.SimpleNamespace(version=types.SimpleNamespace(__version__="2025.10.22"))
         with (
             patch.object(shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
             patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}),
@@ -395,9 +408,7 @@ def test_health_endpoint_checks_download_dir_write_permissions(tmp_path: Path) -
         client = app.test_client()
         dest_dir = tmp_path / "music"
         dest_dir.mkdir()
-        fake_yt_dlp = types.SimpleNamespace(
-            version=types.SimpleNamespace(__version__="2025.10.22")
-        )
+        fake_yt_dlp = types.SimpleNamespace(version=types.SimpleNamespace(__version__="2025.10.22"))
 
         with (
             patch.object(shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),

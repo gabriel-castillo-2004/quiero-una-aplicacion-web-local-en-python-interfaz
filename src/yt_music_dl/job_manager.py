@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from collections import deque
-from dataclasses import replace
-from pathlib import Path
+import os
 import queue
+import tempfile
 import threading
 import time
-from typing import Any, Callable, cast
 import uuid
+from collections import deque
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, cast
 
 from yt_music_dl.adapters.ytdlp_adapter import (
     CancelledDownloadError,
@@ -60,9 +63,8 @@ def _infer_failed_stage_and_cmd(
         stage = "FFmpeg"
     elif "soundcloud" in lower or "scsearch" in lower:
         stage = "SoundCloud"
-    elif (
-        "cookie" in lower
-        or (request is not None and (request.use_brave_cookies or bool(request.cookies_file)))
+    elif "cookie" in lower or (
+        request is not None and (request.use_brave_cookies or bool(request.cookies_file))
     ):
         stage = "YT+Cookies"
     else:
@@ -151,7 +153,9 @@ class CircuitBreaker:
             return self._snapshot_unlocked()
 
     def _snapshot_unlocked(self) -> dict[str, Any]:
-        rem = max(0.0, self._cooldown_until_mono - time.monotonic()) if self._state == "OPEN" else 0.0
+        rem = (
+            max(0.0, self._cooldown_until_mono - time.monotonic()) if self._state == "OPEN" else 0.0
+        )
         return {
             "state": self._state,
             "consecutive_throttles": self._consecutive_throttles,
@@ -192,6 +196,7 @@ class JobManager:
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._shutdown_called = False
         self._shutdown_event = threading.Event()
+        self._paused = False
         self._circuit_breaker = CircuitBreaker(max_workers=self._max_workers)
         self._live_logs: deque[dict[str, Any]] = deque(maxlen=200)
         self._failed_history: deque[dict[str, Any]] = deque(maxlen=50)
@@ -203,6 +208,9 @@ class JobManager:
                 "job_id": None,
                 "current_track": None,
                 "phase": None,
+                "progress": 0.0,
+                "attempt": 1,
+                "max_attempts": 3,
                 "latency_state": "HEALTHY",
                 "latency_label": "Normal",
                 "speed_bps": None,
@@ -370,15 +378,16 @@ class JobManager:
         now = time.time()
         active_workers = [w for w in workers if w.get("status") not in {"idle"}]
         stalled_worker = bool(active_workers) and all(
-            w.get("last_heartbeat_at") is not None
-            and (now - float(w["last_heartbeat_at"])) > 90.0
+            w.get("last_heartbeat_at") is not None and (now - float(w["last_heartbeat_at"])) > 90.0
             for w in active_workers
         )
 
         health_state = "HEALTHY"
         health_label = "Saludable"
         if cb["state"] == "OPEN":
-            rem_s = max(0, int(round(float(cb.get("cooldown_remaining_s") or cb.get("cooldown_seconds") or 0))))
+            rem_s = max(
+                0, round(float(cb.get("cooldown_remaining_s") or cb.get("cooldown_seconds") or 0))
+            )
             health_state = "COOLDOWN"
             health_label = f"Enfriamiento YouTube · {rem_s}s"
         elif stalled_worker:
@@ -405,6 +414,8 @@ class JobManager:
         result = {
             **summary,
             "active_downloads": active_downloads,
+            "paused": self._paused,
+            "failed_count": int(summary.get("quarantine_count") or 0),
             "eta_seconds": eta_seconds,
             "circuit_breaker": cb,
             "workers": workers,
@@ -588,6 +599,78 @@ class JobManager:
             "deleted_items": deleted_items,
         }
 
+    def pause_queue(self) -> bool:
+        """Pause dispatching new queued jobs while allowing active workers to finish."""
+        with self._lock:
+            self._paused = True
+        self._append_live_log("info", "Cola pausada por el usuario")
+        return True
+
+    def resume_queue(self) -> bool:
+        """Resume dispatching queued jobs."""
+        with self._lock:
+            self._paused = False
+        self._append_live_log("info", "Cola reanudada por el usuario")
+        return True
+
+    def is_queue_paused(self) -> bool:
+        """Return True when queue dispatch is paused."""
+        return self._paused
+
+    def prioritize_job(self, job_id: str) -> bool:
+        """Move a pending job_id to the front of the dispatch queue."""
+        with self._lock:
+            items: list[str | None] = []
+            found = False
+            while True:
+                try:
+                    queued_id = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if queued_id == job_id and not found:
+                    found = True
+                else:
+                    items.append(queued_id)
+                self._queue.task_done()
+            if found:
+                self._queue.put(job_id)
+            for item in items:
+                self._queue.put(item)
+            return found
+
+    def dismiss_failed_track(
+        self,
+        *,
+        job_id: str | None = None,
+        video_id: str | None = None,
+        url: str | None = None,
+    ) -> int:
+        """Remove a failed/quarantined track from in-memory history and SQLite."""
+        with self._lock:
+            remaining = deque(
+                (
+                    entry
+                    for entry in self._failed_history
+                    if not (
+                        (job_id and entry.get("job_id") == job_id)
+                        and (
+                            (video_id and entry.get("video_id") == video_id)
+                            or (url and entry.get("url") == url)
+                            or (not video_id and not url)
+                        )
+                    )
+                ),
+                maxlen=50,
+            )
+            self._failed_history = remaining
+        deleted = 0
+        if self._store is not None and hasattr(self._store, "dismiss_failed_item"):
+            with self._store_lock:
+                deleted = int(
+                    self._store.dismiss_failed_item(job_id=job_id, video_id=video_id, url=url)
+                )
+        return deleted
+
     def save_playlist_meta(
         self,
         *,
@@ -742,10 +825,10 @@ class JobManager:
             return
         while True:
             while (
-                worker_idx >= self._circuit_breaker.effective_concurrency
+                (self._paused or worker_idx >= self._circuit_breaker.effective_concurrency)
                 and not self._shutdown_event.is_set()
             ):
-                self._shutdown_event.wait(timeout=0.5)
+                self._shutdown_event.wait(timeout=0.3)
             try:
                 job_id = self._queue.get(timeout=0.5)
             except queue.Empty:
@@ -756,7 +839,7 @@ class JobManager:
                 self._queue.task_done()
                 break
             if (
-                worker_idx >= self._circuit_breaker.effective_concurrency
+                (self._paused or worker_idx >= self._circuit_breaker.effective_concurrency)
                 and not self._shutdown_event.is_set()
             ):
                 self._queue.put(job_id)
@@ -771,6 +854,9 @@ class JobManager:
                     job_id=None,
                     current_track=None,
                     phase=None,
+                    progress=0.0,
+                    attempt=1,
+                    max_attempts=3,
                     latency_state="HEALTHY",
                     latency_label="Normal",
                     speed_bps=None,
@@ -811,9 +897,7 @@ class JobManager:
         archive_path = job.request.dest_dir / "archive.txt"
         if job.request.skip_duplicates and self._store is not None:
             with self._archive_lock:
-                self._seed_archive_from_store(
-                    archive_path, audio_format=job.request.audio_format
-                )
+                self._seed_archive_from_store(archive_path, audio_format=job.request.audio_format)
         return staging_dir, archive_path
 
     def _make_progress_callback(
@@ -830,8 +914,12 @@ class JobManager:
                 job_id=job_id,
                 last_heartbeat_at=snap.last_heartbeat_at or time.time(),
             )
-            last_timings["t_extract_ms"] = max(last_timings["t_extract_ms"], normalized.t_extract_ms)
-            last_timings["t_download_ms"] = max(last_timings["t_download_ms"], normalized.t_download_ms)
+            last_timings["t_extract_ms"] = max(
+                last_timings["t_extract_ms"], normalized.t_extract_ms
+            )
+            last_timings["t_download_ms"] = max(
+                last_timings["t_download_ms"], normalized.t_download_ms
+            )
             last_timings["t_ffmpeg_ms"] = max(last_timings["t_ffmpeg_ms"], normalized.t_ffmpeg_ms)
 
             if normalized.latency_state == "SLOW":
@@ -843,6 +931,7 @@ class JobManager:
                 job_id=job_id,
                 current_track=normalized.current_track,
                 phase=normalized.phase or normalized.status,
+                progress=round(float(normalized.progress or 0.0), 1),
                 latency_state=normalized.latency_state,
                 latency_label=normalized.latency_label or "Normal",
                 speed_bps=normalized.speed_bps,
@@ -857,13 +946,22 @@ class JobManager:
                 self._last_worker_log_sig[worker_idx] = sig
                 lower_msg = f"{phase_str} {msg_str}".lower()
                 log_stage = "YT"
-                if "ffmpeg" in lower_msg or "postprocess" in lower_msg or "recodif" in lower_msg or "convirtiendo" in lower_msg:
+                if (
+                    "ffmpeg" in lower_msg
+                    or "postprocess" in lower_msg
+                    or "recodif" in lower_msg
+                    or "convirtiendo" in lower_msg
+                ):
                     log_stage = "FFmpeg"
                 elif "soundcloud" in lower_msg or "scsearch" in lower_msg:
                     log_stage = "SoundCloud"
                 elif "cookie" in lower_msg:
                     log_stage = "YT+Cookies"
-                log_level = "warning" if normalized.latency_state in {"SLOW", "RETRYING", "STALLED"} else "info"
+                log_level = (
+                    "warning"
+                    if normalized.latency_state in {"SLOW", "RETRYING", "STALLED"}
+                    else "info"
+                )
                 if normalized.status == "failed" or normalized.error:
                     log_level = "error"
                 self._append_live_log(
@@ -915,6 +1013,8 @@ class JobManager:
             worker_idx,
             status="retrying",
             job_id=job_id,
+            attempt=attempt,
+            max_attempts=max_attempts,
             latency_state=retry_lat_state,
             latency_label="Reintentando",
             message=f"Reintentando ({attempt}/{max_attempts})",
@@ -1028,7 +1128,14 @@ class JobManager:
                     and not isinstance(exc, FatalDownloadError)
                 ):
                     self._emit_retry_state(
-                        job, job_id, worker_idx, attempt, max_attempts, failed_stage, category, err_str
+                        job,
+                        job_id,
+                        worker_idx,
+                        attempt,
+                        max_attempts,
+                        failed_stage,
+                        category,
+                        err_str,
                     )
                     continue
                 self._record_definitive_failure(
@@ -1048,7 +1155,9 @@ class JobManager:
         downloaded_count = len(manifest.downloaded)
         raw_total_ms = round((time.monotonic() - job_start_mono) * 1000.0, 1)
         has_block = any(
-            _is_youtube_block_error(str(item.get("reason") or ""), classify_error(str(item.get("reason") or "")))
+            _is_youtube_block_error(
+                str(item.get("reason") or ""), classify_error(str(item.get("reason") or ""))
+            )
             for item in manifest.failed
         )
         if has_block:
@@ -1082,12 +1191,13 @@ class JobManager:
         for failed_item in manifest.failed:
             f_id = str(failed_item.get("id") or "")
             f_title = str(failed_item.get("title") or f_id or "Pista fallida")
-            f_url = str(failed_item.get("url") or (f"https://www.youtube.com/watch?v={f_id}" if f_id else ""))
+            f_url = str(
+                failed_item.get("url")
+                or (f"https://www.youtube.com/watch?v={f_id}" if f_id else "")
+            )
             f_reason = str(failed_item.get("reason") or "Track failed")
             f_cat = classify_error(f_reason)
-            f_stage, f_cmd = _infer_failed_stage_and_cmd(
-                f_reason, f_cat, req_obj, f_url or f_title
-            )
+            f_stage, f_cmd = _infer_failed_stage_and_cmd(f_reason, f_cat, req_obj, f_url or f_title)
             self._append_live_log(
                 "error",
                 f"Pista en cuarentena ({f_stage}): {f_title} — {f_reason}",
@@ -1146,9 +1256,7 @@ class JobManager:
             self._jobs[job_id] = completed
 
         downloaded_ids = [
-            t.track_id
-            for t in manifest.tracks
-            if t.status == "downloaded" and t.track_id
+            t.track_id for t in manifest.tracks if t.status == "downloaded" and t.track_id
         ] or list(manifest.downloaded)
         if self._store is not None and downloaded_ids:
             with self._store_lock:
@@ -1230,6 +1338,9 @@ class JobManager:
             status="downloading",
             job_id=job_id,
             phase="extracting",
+            progress=0.0,
+            attempt=1,
+            max_attempts=3,
             latency_state="HEALTHY",
             latency_label="Normal",
             last_heartbeat_at=time.time(),
@@ -1259,7 +1370,11 @@ class JobManager:
 
             with self._archive_lock:
                 promoted = self._promote_staged_audio(staging_dir, job.request.dest_dir)
-                if not promoted and manifest.downloaded and (self._staging_root / "Sencillos").is_dir():
+                if (
+                    not promoted
+                    and manifest.downloaded
+                    and (self._staging_root / "Sencillos").is_dir()
+                ):
                     promoted = self._promote_staged_audio(self._staging_root, job.request.dest_dir)
                 if promoted:
                     self._write_playlist_m3u(promoted, job.request.dest_dir)
@@ -1294,9 +1409,11 @@ class JobManager:
         missing_ids = sorted(vid for vid in known_ids if vid not in existing_ids)
         if not missing_ids:
             return
-        with archive_path.open("a", encoding="utf-8") as fh:
-            for vid in missing_ids:
-                fh.write(f"youtube {vid}\n")
+        existing_content = archive_path.read_text(encoding="utf-8") if archive_path.is_file() else ""
+        if existing_content and not existing_content.endswith("\n"):
+            existing_content += "\n"
+        appended = "".join(f"youtube {vid}\n" for vid in missing_ids)
+        self._atomic_write_text(archive_path, existing_content + appended)
 
     def _promote_staged_audio(self, staging_dir: Path, dest_dir: Path) -> list[Path]:
         promoted: list[Path] = []
@@ -1334,11 +1451,35 @@ class JobManager:
                     ),
                     key=lambda p: p.name.lower(),
                 )
-                track_names = [t.name for t in all_tracks] if all_tracks else [t.name for t in tracks]
+                track_names = (
+                    [t.name for t in all_tracks] if all_tracks else [t.name for t in tracks]
+                )
             else:
                 track_names = [t.name for t in tracks]
             lines = ["#EXTM3U", *track_names]
-            m3u_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            JobManager._atomic_write_text(m3u_path, "\n".join(lines) + "\n")
+
+    @staticmethod
+    def _atomic_write_text(target: Path, content: str) -> None:
+        """Write text to a temporary file in the same directory and atomically replace target."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write(content)
+            os.replace(tmp_path, target)
+        except Exception:
+            if tmp_path is not None and tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            raise
 
     def _transition_and_publish(
         self,

@@ -1,0 +1,359 @@
+{
+  "entries": [
+    {
+      "task_id": "frontend",
+      "loc": 13,
+      "duration_s": 0.0,
+      "files": [
+        "index.html"
+      ],
+      "recorded_at": "2026-12-05T04:11:58.135297+00:00"
+    },
+    {
+      "task_id": "backend_1",
+      "loc": 236,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/__init__.py",
+        "src/yt_music_dl/app.py"
+      ],
+      "recorded_at": "2026-12-05T04:11:58.135297+00:00"
+    },
+    {
+      "task_id": "backend_2",
+      "loc": 406,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/controllers/__init__.py",
+        "src/yt_music_dl/controllers/downloads_controller.py"
+      ],
+      "recorded_at": "2026-12-05T04:11:58.385511+00:00"
+    },
+    {
+      "task_id": "backend_3",
+      "loc": 447,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/controllers/library_controller.py",
+        "src/yt_music_dl/controllers/preview_controller.py"
+      ],
+      "recorded_at": "2026-12-05T04:11:58.633178+00:00"
+    },
+    {
+      "task_id": "backend_4",
+      "loc": 289,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/controllers/system_controller.py"
+      ],
+      "recorded_at": "2026-12-05T04:11:58.897327+00:00"
+    },
+    {
+      "task_id": "services_1",
+      "loc": 128,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/adapters/__init__.py",
+        "src/yt_music_dl/adapters/fs_adapter.py"
+      ],
+      "recorded_at": "2026-12-05T04:11:59.235751+00:00"
+    },
+    {
+      "task_id": "services-2a",
+      "loc": 324,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/adapters/sqlite_adapter.py"
+      ],
+      "recorded_at": "2026-12-05T04:11:59.465555+00:00"
+    },
+    {
+      "task_id": "services-2b-p1",
+      "loc": 2520,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/adapters/ytdlp_adapter.py"
+      ],
+      "recorded_at": "2026-12-05T04:11:59.867665+00:00"
+    },
+    {
+      "task_id": "services-2b-p2",
+      "loc": 2520,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/adapters/ytdlp_adapter.py"
+      ],
+      "recorded_at": "2026-12-05T04:12:00.201170+00:00"
+    },
+    {
+      "task_id": "backend_1",
+      "loc": 374,
+      "duration_s": 146.55,
+      "files": [
+        "src/yt_music_dl/controllers/library_controller.py",
+        "src/yt_music_dl/__init__.py"
+      ],
+      "recorded_at": "2026-12-05T06:29:48.573951+00:00"
+    },
+    {
+      "task_id": "backend_2",
+      "loc": 273,
+      "duration_s": 201.28,
+      "files": [
+        "src/yt_music_dl/app.py",
+        "src/yt_music_dl/controllers/__init__.py"
+      ],
+      "recorded_at": "2026-12-05T06:29:48.576007+00:00"
+    },
+    {
+      "task_id": "backend_3",
+      "loc": 430,
+      "duration_s": 121.62,
+      "files": [
+        "src/yt_music_dl/controllers/downloads_controller.py",
+        "src/yt_music_dl/controllers/preview_controller.py"
+      ],
+      "recorded_at": "2026-12-05T06:29:48.576007+00:00"
+    },
+    {
+      "task_id": "backend_4",
+      "loc": 289,
+      "duration_s": 125.69,
+      "files": [
+        "src/yt_music_dl/controllers/system_controller.py"
+      ],
+      "recorded_at": "2026-12-05T06:29:48.576007+00:00"
+    },
+    {
+      "task_id": "frontend",
+      "loc": 13,
+      "duration_s": 114.84,
+      "files": [
+        "index.html"
+      ],
+      "recorded_at": "2026-12-05T06:29:48.576007+00:00"
+    },
+    {
+      "task_id": "services_1",
+      "loc": 128,
+      "duration_s": 142.3,
+      "files": [
+        "src/yt_music_dl/adapters/__init__.py",
+        "src/yt_music_dl/adapters/fs_adapter.py"
+      ],
+      "recorded_at": "2026-12-05T06:29:48.576007+00:00"
+    },
+    {
+      "task_id": "services_2",
+      "loc": 2906,
+      "duration_s": 313.58,
+      "files": [
+        "src/yt_music_dl/adapters/sqlite_adapter.py",
+        "src/yt_music_dl/adapters/ytdlp_adapter.py"
+      ],
+      "recorded_at": "2026-12-05T06:29:48.590867+00:00"
+    },
+    {
+      "task_id": "services_1",
+      "loc": 2594,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/adapters/ytdlp_adapter.py",
+        "src/yt_music_dl/adapters/__init__.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.435773+00:00"
+    },
+    {
+      "task_id": "services_2",
+      "loc": 449,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/adapters/fs_adapter.py",
+        "src/yt_music_dl/adapters/sqlite_adapter.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.450213+00:00"
+    },
+    {
+      "task_id": "services_3",
+      "loc": 179,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/services/media_integrity.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.450213+00:00"
+    },
+    {
+      "task_id": "backend_1",
+      "loc": 1654,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/app.py",
+        "src/yt_music_dl/job_manager.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.466940+00:00"
+    },
+    {
+      "task_id": "backend-2a",
+      "loc": 33,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/__init__.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.466940+00:00"
+    },
+    {
+      "task_id": "backend-2b",
+      "loc": 56,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/controllers/__init__.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.486497+00:00"
+    },
+    {
+      "task_id": "backend-3a-p1",
+      "loc": 350,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/controllers/downloads_controller.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.486497+00:00"
+    },
+    {
+      "task_id": "backend-3a-p2",
+      "loc": 350,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/controllers/downloads_controller.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.486497+00:00"
+    },
+    {
+      "task_id": "backend-3b-p1",
+      "loc": 341,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/controllers/library_controller.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.486497+00:00"
+    },
+    {
+      "task_id": "backend-3b-p2",
+      "loc": 341,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/controllers/library_controller.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.500306+00:00"
+    },
+    {
+      "task_id": "backend-4a",
+      "loc": 80,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/controllers/preview_controller.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.500306+00:00"
+    },
+    {
+      "task_id": "backend-4b",
+      "loc": 289,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/controllers/system_controller.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.500306+00:00"
+    },
+    {
+      "task_id": "backend_5",
+      "loc": 207,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/validation.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.500306+00:00"
+    },
+    {
+      "task_id": "frontenda-p1",
+      "loc": 3031,
+      "duration_s": 0.0,
+      "files": [
+        "src/yt_music_dl/static/app.js"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.500306+00:00"
+    },
+    {
+      "task_id": "frontenda-p2",
+      "loc": 3031,
+      "duration_s": 139.5,
+      "files": [
+        "src/yt_music_dl/static/app.js"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.516886+00:00"
+    },
+    {
+      "task_id": "frontendb",
+      "loc": 13,
+      "duration_s": 224.67,
+      "files": [
+        "index.html"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.516886+00:00"
+    },
+    {
+      "task_id": "tests-1a-p1",
+      "loc": 368,
+      "duration_s": 163.2,
+      "files": [
+        "tests/test_api_sse.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.533282+00:00"
+    },
+    {
+      "task_id": "tests-1a-p2",
+      "loc": 368,
+      "duration_s": 170.14,
+      "files": [
+        "tests/test_api_sse.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.533282+00:00"
+    },
+    {
+      "task_id": "tests-1b-p1",
+      "loc": 854,
+      "duration_s": 174.45,
+      "files": [
+        "tests/test_app.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.533282+00:00"
+    },
+    {
+      "task_id": "tests-1b-p2",
+      "loc": 854,
+      "duration_s": 187.86,
+      "files": [
+        "tests/test_app.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.533282+00:00"
+    },
+    {
+      "task_id": "tests-2-p1",
+      "loc": 389,
+      "duration_s": 262.36,
+      "files": [
+        "tests/test_clear_queue.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.533282+00:00"
+    },
+    {
+      "task_id": "tests-2-p2",
+      "loc": 389,
+      "duration_s": 203.34,
+      "files": [
+        "tests/test_clear_queue.py"
+      ],
+      "recorded_at": "2026-12-05T17:37:13.550225+00:00"
+    }
+  ],
+  "updated_at": "2026-12-05T17:37:13.566755+00:00"
+}

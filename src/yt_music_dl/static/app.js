@@ -56,7 +56,9 @@ const workerActivityLine = document.getElementById('worker-activity-line');
 const queuedPlaylistsList = document.getElementById('queued-playlists-list');
 const liveQueueToolbar = document.getElementById('live-queue-toolbar');
 const liveQueueFilters = document.getElementById('live-queue-filters');
+const pauseQueueBtn = document.getElementById('pause-queue-btn');
 const retryFailedTracksBtn = document.getElementById('retry-failed-tracks-btn');
+const activeWorkersCards = document.getElementById('active-workers-cards');
 const liveTrackQueue = document.getElementById('live-track-queue');
 const summaryEl = document.getElementById('summary');
 const retryBtn = document.getElementById('retry-btn');
@@ -105,7 +107,15 @@ let lastLiveLogs = [];
 
 let historyDisplayLimit = 20;
 let queuedPlaylistsState = [];
-let activeQueueFilter = 'all';
+let activeQueueFilter = 'active';
+let isQueuePaused = false;
+const LEGACY_QUEUE_FILTER_LABELS = {
+  all: 'Todas',
+  active: 'Activas',
+  queued: 'En cola',
+  completed: 'Completadas',
+  failed: 'Errores',
+};
 const libraryCard = document.getElementById('library-card');
 const libraryCountBadge = document.getElementById('library-count-badge');
 const libraryDirLabel = document.getElementById('library-dir-label');
@@ -896,33 +906,164 @@ function getQueueTrackCategory(item) {
   return 'queued';
 }
 
+function formatDurationXmYs(ms) {
+  const totalSec = Math.max(0, Math.round(Number(ms || 0) / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}m ${secs}s`;
+}
+
+function getStageLabel(phase, status, message) {
+  const p = String(phase || '').toLowerCase();
+  const s = String(status || '').toLowerCase();
+  const m = String(message || '').toLowerCase();
+  if (m.includes('etiquet') || m.includes('metadata') || m.includes('embedthumbnail')) {
+    return 'Etiquetando';
+  }
+  if (s === 'postprocessing' || p === 'ffmpeg' || p === 'postprocessing' || m.includes('ffmpeg') || m.includes('convirtiendo')) {
+    return 'FFmpeg';
+  }
+  if (p === 'extracting' || m.includes('extrayendo') || m.includes('resolviendo')) {
+    return 'Extrayendo';
+  }
+  if (s === 'retrying') {
+    return 'Reintentando';
+  }
+  return 'Descargando';
+}
+
+function explainFailureInSpanish(rawReason) {
+  const r = String(rawReason || '').toLowerCase();
+  if (r.includes('requested format is not available')) {
+    return 'Formato de audio no disponible en este enlace; puedes buscar una alternativa equivalente.';
+  }
+  if (r.includes('429') || r.includes('too many requests') || r.includes('rate limit')) {
+    return 'YouTube limitó temporalmente las peticiones (HTTP 429). Reintenta en unos segundos.';
+  }
+  if (r.includes('private') || r.includes('unavailable') || r.includes('removed')) {
+    return 'El video no está disponible o es privado en YouTube.';
+  }
+  if (r.includes('sign in') || r.includes('bot') || r.includes('403') || r.includes('cookies')) {
+    return 'YouTube solicitó verificación o cookies para este enlace.';
+  }
+  if (r.includes('ffmpeg') || r.includes('ffprobe')) {
+    return 'Error al procesar o convertir el audio con FFmpeg.';
+  }
+  if (r.includes('stalled') || r.includes('timeout')) {
+    return 'La descarga se detuvo por falta de respuesta de red.';
+  }
+  return rawReason ? String(rawReason).slice(0, 140) : 'No se pudo completar la descarga.';
+}
+
 function updateLiveQueueToolbar(counts) {
   if (liveQueueToolbar) {
-    liveQueueToolbar.hidden = queueTracksState.length === 0;
+    liveQueueToolbar.hidden = false;
   }
   if (liveQueueFilters) {
     const labelMap = {
-      all: `Todas (${counts.all})`,
-      active: `Activas (${counts.active})`,
+      active: `En curso (${counts.active})`,
       queued: `En cola (${counts.queued})`,
       completed: `Completadas (${counts.completed})`,
-      failed: `Errores (${counts.failed})`,
+      failed: `Fallidas (${counts.failed})`,
     };
     const btns = liveQueueFilters.querySelectorAll('.queue-filter-btn');
     for (const btn of btns) {
-      const key = btn.getAttribute('data-queue-filter') || 'all';
+      const key = btn.getAttribute('data-queue-filter') || 'active';
       if (labelMap[key]) btn.textContent = labelMap[key];
       btn.classList.toggle('is-active', key === activeQueueFilter);
+      btn.setAttribute('aria-selected', String(key === activeQueueFilter));
     }
   }
   if (retryFailedTracksBtn) {
     retryFailedTracksBtn.hidden = counts.failed === 0;
+  }
+  if (pauseQueueBtn) {
+    pauseQueueBtn.textContent = isQueuePaused ? 'Reanudar cola' : 'Pausar cola';
+    pauseQueueBtn.classList.toggle('is-paused', isQueuePaused);
+  }
+}
+
+function renderActiveWorkerCards(workers) {
+  if (!activeWorkersCards) return;
+  const showCards = activeQueueFilter === 'active';
+  activeWorkersCards.hidden = !showCards;
+  activeWorkersCards.replaceChildren();
+  if (!showCards) return;
+
+  const list = Array.isArray(workers) ? workers : [];
+  const activeWorkers = list.filter((w) => w && w.status && w.status !== 'idle');
+
+  if (activeWorkers.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'sub monitor-empty-msg';
+    empty.textContent = isQueuePaused
+      ? 'Cola pausada. Pulsa "Reanudar cola" para continuar.'
+      : 'Sin descargas activas en este momento.';
+    activeWorkersCards.appendChild(empty);
+    return;
+  }
+
+  for (const w of activeWorkers) {
+    const wid = w.worker_id || 1;
+    const stage = getStageLabel(w.phase, w.status, w.message);
+    const attempt = Number(w.attempt || 1);
+    const maxAttempts = Number(w.max_attempts || 3);
+    const pctMatch = String(w.message || '').match(/(\d{1,3})%/);
+    const rawPct = w.progress !== undefined && w.progress !== null
+      ? Number(w.progress)
+      : (pctMatch ? Number(pctMatch[1]) : 0);
+    const pct = Math.max(0, Math.min(100, Math.round(rawPct)));
+    const trackLabel = String(w.current_track || '').trim() || 'Preparando pista...';
+
+    const card = document.createElement('div');
+    card.className = 'worker-card';
+
+    const top = document.createElement('div');
+    top.className = 'worker-card-top';
+
+    const titleEl = document.createElement('strong');
+    titleEl.className = 'worker-card-title';
+    titleEl.textContent = trackLabel;
+
+    const badges = document.createElement('div');
+    badges.className = 'worker-card-badges';
+
+    const widBadge = document.createElement('span');
+    widBadge.className = 'badge';
+    widBadge.textContent = `Worker #${wid}`;
+
+    const stageBadge = document.createElement('span');
+    stageBadge.className = 'badge badge-accent';
+    stageBadge.textContent = stage;
+
+    const attemptBadge = document.createElement('span');
+    attemptBadge.className = 'badge';
+    attemptBadge.textContent = `Intento ${attempt}/${maxAttempts}`;
+
+    badges.append(widBadge, stageBadge, attemptBadge);
+    top.append(titleEl, badges);
+
+    const progRow = document.createElement('div');
+    progRow.className = 'worker-card-progress';
+
+    const prog = document.createElement('progress');
+    prog.max = 100;
+    prog.value = pct;
+
+    const pctSpan = document.createElement('span');
+    pctSpan.className = 'worker-card-pct';
+    pctSpan.textContent = `${pct}%`;
+
+    progRow.append(prog, pctSpan);
+    card.append(top, progRow);
+    activeWorkersCards.appendChild(card);
   }
 }
 
 function renderWorkerActivityLine(workers) {
   if (!workerActivityLine) return;
   const list = Array.isArray(workers) ? workers : [];
+  renderActiveWorkerCards(list);
   if (list.length === 0) {
     workerActivityLine.textContent = '';
     return;
@@ -934,90 +1075,244 @@ function renderWorkerActivityLine(workers) {
   }
   const parts = activeWorkers.map((w) => {
     const wid = w.worker_id || 1;
-    const msg = String(w.message || '');
-    const msgLower = msg.toLowerCase();
-    const phase = String(w.phase || '').toLowerCase();
-    const status = String(w.status || '').toLowerCase();
-    let action = 'Descargando';
-    if (phase === 'extracting' || msgLower.includes('extrayendo')) {
-      action = 'Extrayendo enlace';
-    } else if (status === 'postprocessing' || phase === 'ffmpeg' || phase === 'postprocessing' || msgLower.includes('ffmpeg')) {
-      action = 'FFmpeg';
-    } else if (status === 'retrying') {
-      action = 'Reintentando';
-    }
+    const stage = getStageLabel(w.phase, w.status, w.message);
     const rawTrack = String(w.current_track || '').trim();
     const shortTrack = rawTrack.length > 26 ? `${rawTrack.slice(0, 25)}…` : rawTrack;
-    const pctMatch = msg.match(/(\d{1,3})%/);
+    const pctMatch = String(w.message || '').match(/(\d{1,3})%/);
     const pctPart = pctMatch ? ` (${pctMatch[1]}%)` : '';
     const trackPart = shortTrack ? ` ${shortTrack}` : '';
-    return `Worker #${wid}: ${action}${trackPart}${pctPart}`;
+    return `Worker #${wid}: ${stage}${trackPart}${pctPart}`;
   });
   workerActivityLine.textContent = parts.join(' · ');
 }
 
 function renderLiveTrackQueue() {
   if (!liveTrackQueue) return;
+  const workersList = (lastTelemetryData && Array.isArray(lastTelemetryData.workers))
+    ? lastTelemetryData.workers
+    : [];
+  const activeWorkers = workersList.filter((w) => w && w.status && w.status !== 'idle');
+  renderActiveWorkerCards(workersList);
+
   const counts = {
-    all: queueTracksState.length,
-    active: 0,
+    active: activeWorkers.length,
     queued: 0,
     completed: 0,
     failed: 0,
   };
   for (const item of queueTracksState) {
-    counts[getQueueTrackCategory(item)] += 1;
+    const cat = getQueueTrackCategory(item);
+    if (cat === 'active') {
+      if (activeWorkers.length === 0) counts.active += 1;
+    } else if (counts[cat] !== undefined) {
+      counts[cat] += 1;
+    }
   }
   updateLiveQueueToolbar(counts);
 
   liveTrackQueue.replaceChildren();
-  const visibleItems = activeQueueFilter === 'all'
-    ? queueTracksState
-    : queueTracksState.filter((item) => getQueueTrackCategory(item) === activeQueueFilter);
+  if (activeQueueFilter === 'active') {
+    liveTrackQueue.hidden = true;
+    return;
+  }
+  liveTrackQueue.hidden = false;
 
-  for (const item of visibleItems) {
+  const visibleItems = queueTracksState.filter((item) => getQueueTrackCategory(item) === activeQueueFilter);
+
+  if (visibleItems.length === 0) {
+    const emptyLi = document.createElement('li');
+    emptyLi.className = 'live-queue-empty sub';
+    const emptyMessages = {
+      queued: 'No hay pistas pendientes en cola.',
+      completed: 'Aún no hay pistas completadas en esta sesión.',
+      failed: 'No hay pistas fallidas.',
+    };
+    emptyLi.textContent = emptyMessages[activeQueueFilter] || 'Sin elementos.';
+    liveTrackQueue.appendChild(emptyLi);
+    return;
+  }
+
+  visibleItems.forEach((item, visibleIdx) => {
     const li = document.createElement('li');
     li.className = 'live-queue-item';
+
+    const infoCol = document.createElement('div');
+    infoCol.className = 'live-queue-info-col';
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'live-queue-title-row';
+
+    if (activeQueueFilter === 'queued') {
+      const posBadge = document.createElement('span');
+      posBadge.className = 'badge queue-pos-badge';
+      posBadge.textContent = `#${visibleIdx + 1}`;
+      titleRow.appendChild(posBadge);
+    }
 
     const title = document.createElement('span');
     title.className = 'live-queue-title';
     title.textContent = item.title;
+    titleRow.appendChild(title);
+    infoCol.appendChild(titleRow);
+
+    if (item.status === 'failed') {
+      const errDetail = document.createElement('span');
+      errDetail.className = 'live-queue-error';
+      errDetail.textContent = explainFailureInSpanish(item.reason);
+      infoCol.appendChild(errDetail);
+    }
+
+    const altContainer = document.createElement('div');
+    altContainer.className = 'alt-results-container';
+    altContainer.hidden = true;
+    infoCol.appendChild(altContainer);
 
     const actions = document.createElement('div');
     actions.className = 'live-queue-actions';
 
-    const statusCol = document.createElement('div');
-    statusCol.className = 'live-queue-status-col';
-
-    const badge = document.createElement('span');
-    badge.className = `badge ${item.badgeClass || ''}`;
-    badge.textContent = item.label;
-    statusCol.appendChild(badge);
-
-    if (item.status === 'failed' && item.reason) {
-      const errDetail = document.createElement('span');
-      errDetail.className = 'live-queue-error';
-      errDetail.textContent = item.reason;
-      statusCol.appendChild(errDetail);
+    if (activeQueueFilter !== 'failed') {
+      const badge = document.createElement('span');
+      badge.className = `badge ${item.badgeClass || ''}`;
+      badge.textContent = activeQueueFilter === 'queued' ? 'En cola' : item.label;
+      actions.appendChild(badge);
     }
 
-    actions.appendChild(statusCol);
-
-    if (item.status === 'failed' && item.retryPayload) {
-      const retryBtn = document.createElement('button');
-      retryBtn.type = 'button';
-      retryBtn.className = 'btn-secondary btn-xs';
-      retryBtn.textContent = 'Reintentar';
-      retryBtn.addEventListener('click', () => {
-        submitDownloadJob(item.retryPayload);
+    if (activeQueueFilter === 'queued') {
+      const prioBtn = document.createElement('button');
+      prioBtn.type = 'button';
+      prioBtn.className = 'btn-secondary btn-xs';
+      prioBtn.textContent = 'Priorizar';
+      prioBtn.addEventListener('click', async () => {
+        if (item.jobId) {
+          try {
+            await fetch(`/api/jobs/${encodeURIComponent(item.jobId)}/prioritize`, {
+              method: 'POST',
+              headers: { 'X-CSRF-Token': csrfToken },
+            });
+          } catch (_) {}
+        }
+        const idxInAll = queueTracksState.indexOf(item);
+        if (idxInAll > 0) {
+          queueTracksState.splice(idxInAll, 1);
+          queueTracksState.unshift(item);
+          renderLiveTrackQueue();
+        }
       });
-      actions.appendChild(retryBtn);
+      actions.appendChild(prioBtn);
     }
 
-    li.appendChild(title);
-    li.appendChild(actions);
+    if (item.status === 'failed') {
+      if (item.retryPayload) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn-secondary btn-xs';
+        retryBtn.textContent = 'Reintentar';
+        retryBtn.addEventListener('click', () => {
+          submitDownloadJob(item.retryPayload);
+        });
+        actions.appendChild(retryBtn);
+      }
+
+      const altBtn = document.createElement('button');
+      altBtn.type = 'button';
+      altBtn.className = 'btn-secondary btn-xs';
+      altBtn.textContent = 'Buscar alternativa';
+      altBtn.addEventListener('click', async () => {
+        setButtonLoading(altBtn, true, 'Buscando...');
+        try {
+          const res = await fetch('/api/search-alternative', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+            body: JSON.stringify({
+              title: item.rawTitle || item.title,
+              artist: item.artist || '',
+            }),
+          });
+          const data = res.ok ? await res.json() : { results: [] };
+          const results = Array.isArray(data.results) ? data.results : [];
+          altContainer.replaceChildren();
+          altContainer.hidden = false;
+          if (results.length === 0) {
+            const msg = document.createElement('span');
+            msg.className = 'sub';
+            msg.textContent = 'No se encontraron alternativas en YouTube Music.';
+            altContainer.appendChild(msg);
+          } else {
+            for (const cand of results.slice(0, 3)) {
+              const row = document.createElement('div');
+              row.className = 'alt-candidate-row';
+              const label = document.createElement('span');
+              label.className = 'sub';
+              label.textContent = `${cand.title}${cand.artist ? ` — ${cand.artist}` : ''}`;
+              const dlBtn = document.createElement('button');
+              dlBtn.type = 'button';
+              dlBtn.className = 'btn-secondary btn-xs';
+              dlBtn.textContent = 'Descargar';
+              dlBtn.addEventListener('click', () => {
+                const base = item.retryPayload || (currentJobMeta && currentJobMeta.requestPayload) || {};
+                const parsedFmt = parseFormatQuality();
+                submitDownloadJob({
+                  url: cand.url,
+                  dest_dir: base.dest_dir || (destInput ? destInput.value.trim() : ''),
+                  format: base.format || parsedFmt.format || 'mp3',
+                  quality: base.quality || parsedFmt.quality || '192',
+                  skip_duplicates: false,
+                  tracks: [{ index: 1, id: cand.id, title: cand.title, artist: cand.artist || '', url: cand.url }],
+                });
+              });
+              row.append(label, dlBtn);
+              altContainer.appendChild(row);
+            }
+          }
+        } finally {
+          setButtonLoading(altBtn, false);
+        }
+      });
+      actions.appendChild(altBtn);
+
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'btn-secondary btn-xs';
+      dismissBtn.textContent = 'Descartar';
+      dismissBtn.addEventListener('click', async () => {
+        queueTracksState = queueTracksState.filter((q) => q !== item);
+        renderLiveTrackQueue();
+        try {
+          await fetch('/api/telemetry/dismiss-failed', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+            body: JSON.stringify({
+              job_id: item.jobId || currentJobId || lastFinishedJobId || '',
+              video_id: item.id || '',
+              url: item.url || '',
+            }),
+          });
+          await loadTelemetry();
+        } catch (_) {}
+      });
+      actions.appendChild(dismissBtn);
+    }
+
+    li.append(infoCol, actions);
     liveTrackQueue.appendChild(li);
-  }
+  });
+}
+
+if (pauseQueueBtn) {
+  pauseQueueBtn.addEventListener('click', async () => {
+    const endpoint = isQueuePaused ? '/api/queue/resume' : '/api/queue/pause';
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': csrfToken },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        isQueuePaused = Boolean(data.paused);
+        renderLiveTrackQueue();
+      }
+    } catch (_) {}
+  });
 }
 
 if (liveQueueFilters) {
@@ -1056,7 +1351,7 @@ if (retryFailedTracksBtn) {
         ? { ...item, status: 'queued', label: 'En cola', badgeClass: '', reason: '' }
         : item
     );
-    activeQueueFilter = 'all';
+    activeQueueFilter = 'active';
     renderLiveTrackQueue();
     await submitDownloadJob(retryPayload);
   });
@@ -2340,48 +2635,10 @@ if (libraryQueueToggleBtn) {
   });
 }
 
-function renderLibraryQueue(queueItems) {
+function renderLibraryQueue(_queueItems) {
   if (!libraryQueueSection || !libraryQueueList) return;
-  const active = queueItems.filter((item) => item && item.status !== 'COMPLETED');
-  const pending = active.filter((item) => String(item.status || '').toUpperCase() !== 'QUARANTINE');
-  const quarantined = active.filter((item) => String(item.status || '').toUpperCase() === 'QUARANTINE');
   libraryQueueList.replaceChildren();
-  if (active.length === 0) {
-    libraryQueueSection.hidden = true;
-    return;
-  }
-  libraryQueueSection.hidden = false;
-  if (libraryQueueSummary) {
-    const pendingCount = pending.length;
-    const quarantineCount = quarantined.length;
-    const parts = [
-      pendingCount === 1 ? '1 pista pendiente en cola' : `${pendingCount} pistas pendientes en cola`,
-    ];
-    if (quarantineCount > 0) {
-      parts.push(
-        quarantineCount === 1 ? '1 pista en cuarentena' : `${quarantineCount} pistas en cuarentena`,
-      );
-    }
-    libraryQueueSummary.textContent = parts.join(' · ');
-  }
-  libraryQueueList.hidden = !libraryQueueExpanded;
-  if (libraryQueueToggleBtn) {
-    libraryQueueToggleBtn.textContent = libraryQueueExpanded ? 'Ocultar' : 'Mostrar';
-    libraryQueueToggleBtn.setAttribute('aria-expanded', String(libraryQueueExpanded));
-  }
-  for (const item of active.slice(0, 40)) {
-    const li = document.createElement('li');
-    li.className = 'library-queue-item';
-    const titleSpan = document.createElement('span');
-    titleSpan.textContent = item.title || item.url || 'Pista en cola';
-    const badge = document.createElement('span');
-    const st = String(item.status || 'PENDING');
-    badge.className = `badge ${st === 'QUARANTINE' ? 'failed' : 'pending'}`;
-    badge.textContent = st === 'QUARANTINE' && item.error_category ? `${st} (${item.error_category})` : st;
-    li.appendChild(titleSpan);
-    li.appendChild(badge);
-    libraryQueueList.appendChild(li);
-  }
+  libraryQueueSection.hidden = true;
 }
 
 let lastTelemetryData = null;
@@ -2435,6 +2692,7 @@ async function loadTelemetry() {
     if (!res.ok) return;
     const data = await res.json();
     lastTelemetryData = data;
+    isQueuePaused = Boolean(data.paused);
     updateEngineHealthPill(data);
 
     if (activeDownloadsBadge) {
@@ -2444,12 +2702,12 @@ async function loadTelemetry() {
     }
 
     if (kpiAvgTrack) {
-      kpiAvgTrack.textContent = `${(Number(data.avg_track_ms || 0) / 1000).toFixed(1)} s`;
+      kpiAvgTrack.textContent = formatDurationXmYs(data.avg_track_ms || 0);
     }
     if (kpiBreakdown) {
       const netMs = Math.round(Number(data.avg_extract_ms || 0) + Number(data.avg_download_ms || 0));
       const ffMs = Math.round(Number(data.avg_ffmpeg_ms || 0));
-      kpiBreakdown.textContent = `${netMs} ms / ${ffMs} ms`;
+      kpiBreakdown.textContent = `${formatDurationXmYs(netMs)} / ${formatDurationXmYs(ffMs)}`;
     }
     if (kpiTpm) {
       kpiTpm.textContent = `${Number(data.tracks_per_min || 0).toFixed(1)} pistas/min`;
@@ -2500,6 +2758,7 @@ async function loadTelemetry() {
 
     const workers = Array.isArray(data.workers) ? data.workers : [];
     renderWorkerActivityLine(workers);
+    renderLiveTrackQueue();
     lastLiveLogs = Array.isArray(data.live_logs) ? data.live_logs : [];
     renderLiveLog(lastLiveLogs, workers);
   } catch (_) {}

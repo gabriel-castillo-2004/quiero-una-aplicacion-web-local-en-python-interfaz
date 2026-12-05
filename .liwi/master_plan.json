@@ -1,0 +1,114 @@
+{
+  "ready": true,
+  "duration_s": 0.92,
+  "architecture_strategy": "Plan Maestro determinista para quiero-una-aplicacion-web-local-en-python-interfaz: modularización y QA sobre src/yt_music_dl/adapters/ytdlp_adapter.py, src/yt_music_dl/app.py, src/yt_music_dl/job_manager.py, src/yt_music_dl/static/app.js con firmas AST verificadas y pruebas.",
+  "assignments": [
+    {
+      "worker_id": "services_1",
+      "role": "Especialista Services",
+      "worktree_branch": "feat/services_1",
+      "assigned_files": [
+        "src/yt_music_dl/adapters/ytdlp_adapter.py",
+        "src/yt_music_dl/adapters/__init__.py"
+      ],
+      "deliverable_summary": "Refactorizar src/yt_music_dl/adapters/ytdlp_adapter.py, src/yt_music_dl/adapters/__init__.py preservando firmas y aprobando ruff + pytest."
+    },
+    {
+      "worker_id": "services_2",
+      "role": "Especialista Services",
+      "worktree_branch": "feat/services_2",
+      "assigned_files": [
+        "src/yt_music_dl/adapters/fs_adapter.py",
+        "src/yt_music_dl/adapters/sqlite_adapter.py"
+      ],
+      "deliverable_summary": "Refactorizar src/yt_music_dl/adapters/fs_adapter.py, src/yt_music_dl/adapters/sqlite_adapter.py preservando firmas y aprobando ruff + pytest."
+    },
+    {
+      "worker_id": "services_3",
+      "role": "Especialista Services",
+      "worktree_branch": "feat/services_3",
+      "assigned_files": [
+        "src/yt_music_dl/services/media_integrity.py"
+      ],
+      "deliverable_summary": "Refactorizar src/yt_music_dl/services/media_integrity.py preservando firmas y aprobando ruff + pytest."
+    },
+    {
+      "worker_id": "backend_1",
+      "role": "Especialista Backend",
+      "worktree_branch": "feat/backend_1",
+      "assigned_files": [
+        "src/yt_music_dl/app.py",
+        "src/yt_music_dl/job_manager.py"
+      ],
+      "deliverable_summary": "Refactorizar src/yt_music_dl/app.py, src/yt_music_dl/job_manager.py preservando firmas y aprobando ruff + pytest."
+    },
+    {
+      "worker_id": "backend_2",
+      "role": "Especialista Backend",
+      "worktree_branch": "feat/backend_2",
+      "assigned_files": [
+        "src/yt_music_dl/__init__.py",
+        "src/yt_music_dl/controllers/__init__.py"
+      ],
+      "deliverable_summary": "Refactorizar src/yt_music_dl/__init__.py, src/yt_music_dl/controllers/__init__.py preservando firmas y aprobando ruff + pytest."
+    },
+    {
+      "worker_id": "backend_3",
+      "role": "Especialista Backend",
+      "worktree_branch": "feat/backend_3",
+      "assigned_files": [
+        "src/yt_music_dl/controllers/downloads_controller.py",
+        "src/yt_music_dl/controllers/library_controller.py"
+      ],
+      "deliverable_summary": "Refactorizar src/yt_music_dl/controllers/downloads_controller.py, src/yt_music_dl/controllers/library_controller.py preservando firmas y aprobando ruff + pytest."
+    },
+    {
+      "worker_id": "backend_4",
+      "role": "Especialista Backend",
+      "worktree_branch": "feat/backend_4",
+      "assigned_files": [
+        "src/yt_music_dl/controllers/preview_controller.py",
+        "src/yt_music_dl/controllers/system_controller.py"
+      ],
+      "deliverable_summary": "Refactorizar src/yt_music_dl/controllers/preview_controller.py, src/yt_music_dl/controllers/system_controller.py preservando firmas y aprobando ruff + pytest."
+    },
+    {
+      "worker_id": "backend_5",
+      "role": "Especialista Backend",
+      "worktree_branch": "feat/backend_5",
+      "assigned_files": [
+        "src/yt_music_dl/validation.py"
+      ],
+      "deliverable_summary": "Refactorizar src/yt_music_dl/validation.py preservando firmas y aprobando ruff + pytest."
+    },
+    {
+      "worker_id": "frontend",
+      "role": "Especialista Frontend",
+      "worktree_branch": "feat/frontend",
+      "assigned_files": [
+        "src/yt_music_dl/static/app.js",
+        "index.html"
+      ],
+      "deliverable_summary": "Refactorizar src/yt_music_dl/static/app.js, index.html preservando firmas y aprobando ruff + pytest."
+    },
+    {
+      "worker_id": "tests_1",
+      "role": "Especialista Tests",
+      "worktree_branch": "feat/tests_1",
+      "assigned_files": [
+        "tests/test_api_sse.py",
+        "tests/test_app.py"
+      ],
+      "deliverable_summary": "Refactorizar tests/test_api_sse.py, tests/test_app.py preservando firmas y aprobando ruff + pytest."
+    },
+    {
+      "worker_id": "tests_2",
+      "role": "Especialista Tests",
+      "worktree_branch": "feat/tests_2",
+      "assigned_files": [
+        "tests/test_clear_queue.py"
+      ],
+      "deliverable_summary": "Refactorizar tests/test_clear_queue.py preservando firmas y aprobando ruff + pytest."
+    }
+  ]
+}

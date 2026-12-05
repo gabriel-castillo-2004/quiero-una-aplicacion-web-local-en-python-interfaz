@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
-import time
 
 AudioFormat = Literal["mp3", "m4a", "original"]
 
@@ -42,9 +42,7 @@ def validate_transition(current: JobStatus, target: JobStatus) -> JobStatus:
     if allowed is None:
         raise InvalidTransitionError(f"Unknown current status: {current!r}")
     if target not in allowed:
-        raise InvalidTransitionError(
-            f"Invalid job state transition: {current!r} -> {target!r}"
-        )
+        raise InvalidTransitionError(f"Invalid job state transition: {current!r} -> {target!r}")
     return target
 
 
@@ -193,9 +191,7 @@ class JobState:
             status=next_status,
             progress=progress if progress is not None else self.progress,
             manifest=manifest if manifest is not None else self.manifest,
-            promoted_files=(
-                promoted_files if promoted_files is not None else self.promoted_files
-            ),
+            promoted_files=(promoted_files if promoted_files is not None else self.promoted_files),
             error=error if error is not None else self.error,
         )
 

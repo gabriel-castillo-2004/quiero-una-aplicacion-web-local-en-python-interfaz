@@ -4,10 +4,10 @@ and >90s stall guard preventing false-positive 'Atascado - Reintentando' engine 
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 

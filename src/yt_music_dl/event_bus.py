@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections import deque
-from typing import Any, Iterator
 import copy
 import json
 import queue
 import threading
+from collections import deque
+from collections.abc import Iterator
+from typing import Any
 
 from yt_music_dl.models import TERMINAL_STATUSES
 
@@ -28,9 +29,7 @@ class InMemoryEventBus:
         event = {"event": event_type, "data": safe_payload}
         with self._lock:
             self._snapshots[job_id] = copy.deepcopy(safe_payload)
-            history = self._history.setdefault(
-                job_id, deque(maxlen=self._history_limit)
-            )
+            history = self._history.setdefault(job_id, deque(maxlen=self._history_limit))
             history.append(event)
             for sub in list(self._subscribers.get(job_id, [])):
                 sub.put(copy.deepcopy(event))
@@ -41,9 +40,7 @@ class InMemoryEventBus:
         """Atomically capture latest snapshot, recent events, and register a live queue."""
         q: queue.Queue[dict[str, Any]] = queue.Queue()
         with self._lock:
-            snapshot = (
-                dict(self._snapshots[job_id]) if job_id in self._snapshots else None
-            )
+            snapshot = dict(self._snapshots[job_id]) if job_id in self._snapshots else None
             recent = list(self._history.get(job_id, ()))
             self._subscribers.setdefault(job_id, []).append(q)
         return snapshot, recent, q

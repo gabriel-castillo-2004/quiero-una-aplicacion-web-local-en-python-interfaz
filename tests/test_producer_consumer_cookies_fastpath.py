@@ -5,12 +5,12 @@ fast-path ytsearch1: before ytsearch5:/scsearch3: fallback.
 
 from __future__ import annotations
 
-from html.parser import HTMLParser
-from pathlib import Path
 import sqlite3
 import sys
 import threading
 import time
+from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -25,7 +25,7 @@ from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter
 from yt_music_dl.app import create_app
 from yt_music_dl.event_bus import InMemoryEventBus
 from yt_music_dl.job_manager import JobManager
-from yt_music_dl.models import DownloadManifest, DownloadRequest, ProgressSnapshot, TrackResult
+from yt_music_dl.models import DownloadManifest, DownloadRequest, TrackResult
 
 
 class _StubPreflight:
@@ -215,10 +215,7 @@ def test_network_workers_configurable_1_to_6_default_3(tmp_path: Path) -> None:
             )
             assert res.status_code == 200
             assert res.get_json()["workers"] == count
-            assert (
-                res.get_json()["telemetry"]["circuit_breaker"]["effective_concurrency"]
-                == count
-            )
+            assert res.get_json()["telemetry"]["circuit_breaker"]["effective_concurrency"] == count
 
         for invalid in (0, 7, -1):
             bad = client.post(
@@ -306,9 +303,7 @@ def test_existing_songs_on_disk_and_sqlite_remain_intact(tmp_path: Path) -> None
         assert existing_mp3.exists()
         assert existing_mp3.read_bytes() == b"ID3_EXISTING_SONG_BYTES"
         with sqlite3.connect(db_path) as conn:
-            row = conn.execute(
-                "SELECT status FROM jobs WHERE job_id = 'old_job_1'"
-            ).fetchone()
+            row = conn.execute("SELECT status FROM jobs WHERE job_id = 'old_job_1'").fetchone()
         assert row == ("completed",)
     finally:
         manager.shutdown(timeout=1.0)
@@ -389,9 +384,7 @@ def test_auto_uses_local_cookies_txt_on_age_restriction_or_unavailable(
                     "_type": "playlist",
                     "id": "PL_AGE",
                     "title": "Age Restricted",
-                    "entries": [
-                        {"id": "vid_age_1", "title": "Explicit Track", "artist": "Artist"}
-                    ],
+                    "entries": [{"id": "vid_age_1", "title": "Explicit Track", "artist": "Artist"}],
                 }
             cf = opts.get("cookiefile")
             seen_cookiefiles.append(cf)
@@ -453,9 +446,7 @@ def test_fast_path_tries_ytsearch1_with_15s_timeout_and_skips_deep_fallback(
                     "_type": "playlist",
                     "id": "PL_FAST",
                     "title": "Fast Mix",
-                    "entries": [
-                        {"id": "vid_fast_1", "title": "Yellow", "artist": "Coldplay"}
-                    ],
+                    "entries": [{"id": "vid_fast_1", "title": "Yellow", "artist": "Coldplay"}],
                 }
             recorded_calls.append((url, dict(opts)))
             if url.startswith("ytsearch1:"):
@@ -491,9 +482,7 @@ def test_fast_path_tries_ytsearch1_with_15s_timeout_and_skips_deep_fallback(
     assert "Coldplay - Yellow" in fast_url
     timeout = fast_opts.get("socket_timeout")
     assert timeout is not None and timeout <= 15
-    clients = (
-        fast_opts.get("extractor_args", {}).get("youtube", {}).get("player_client", [])
-    )
+    clients = fast_opts.get("extractor_args", {}).get("youtube", {}).get("player_client", [])
     assert any(c in clients for c in ("android_vr", "tv", "web_safari"))
     assert manifest.downloaded == ("Yellow",)
     assert manifest.failed == ()
@@ -516,9 +505,7 @@ def test_fast_path_falls_back_to_ytsearch5_and_scsearch3_only_on_failure(
                     "_type": "playlist",
                     "id": "PL_FALLBACK",
                     "title": "Fallback Mix",
-                    "entries": [
-                        {"id": "vid_fb_1", "title": "Clocks", "artist": "Coldplay"}
-                    ],
+                    "entries": [{"id": "vid_fb_1", "title": "Clocks", "artist": "Coldplay"}],
                 }
             urls_tried.append(url)
             if url.startswith(("ytsearch1:", "ytsearch5:")):

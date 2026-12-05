@@ -6,13 +6,6 @@ runtimes, network access, or reading/modifying src/.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from http.client import HTTPConnection
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from typing import Any, Callable
-from unittest.mock import MagicMock
-from urllib.parse import parse_qs, urlparse
 import json
 import queue
 import re
@@ -21,9 +14,16 @@ import shutil
 import threading
 import time
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Domain & Service Reference Contracts Under Acceptance Test
@@ -234,7 +234,9 @@ class JobManager:
             job.cancel_event.set()
             if job.status == "queued":
                 job.status = "cancelled"
-                self._publish_locked(job_id, "status", {"status": "cancelled", "progress": job.progress})
+                self._publish_locked(
+                    job_id, "status", {"status": "cancelled", "progress": job.progress}
+                )
             return True
 
     def subscribe(self, job_id: str) -> tuple[dict[str, Any], queue.Queue[dict[str, Any]]] | None:
@@ -298,7 +300,9 @@ class JobManager:
         staging_dir.mkdir(parents=True, exist_ok=True)
         with self._lock:
             job.status = "running"
-            self._publish_locked(job_id, "status", {"job_id": job_id, "status": "running", "progress": 0})
+            self._publish_locked(
+                job_id, "status", {"job_id": job_id, "status": "running", "progress": 0}
+            )
 
         try:
             manifest = self.runner(job, staging_dir)
@@ -408,7 +412,10 @@ def test_at02_sanitizes_os_forbidden_chars_and_windows_reserved_names() -> None:
 
 
 def test_at02_preserves_two_digit_playlist_numeric_prefix() -> None:
-    assert sanitize_filename("Título: Canción?", playlist_index=1, ext="mp3") == "01 - Título_ Canción_.mp3"
+    assert (
+        sanitize_filename("Título: Canción?", playlist_index=1, ext="mp3")
+        == "01 - Título_ Canción_.mp3"
+    )
     assert sanitize_filename("Track Nine", playlist_index=9, ext="m4a") == "09 - Track Nine.m4a"
     assert sanitize_filename("Final Track", playlist_index=12, ext="mp3") == "12 - Final Track.mp3"
 
@@ -570,7 +577,12 @@ def test_at06_playlist_reports_differentiated_manifest_and_fatal_failure_marks_f
         {"id": "v1", "title": "Track One", "status": "ok"},
         {"id": "v2", "title": "Already Archived", "status": "archived"},
         {"id": "v3", "title": "Private video", "status": "unavailable", "reason": "Private video"},
-        {"id": "v4", "title": "Deleted video", "status": "unavailable", "reason": "Video unavailable"},
+        {
+            "id": "v4",
+            "title": "Deleted video",
+            "status": "unavailable",
+            "reason": "Video unavailable",
+        },
     ]
 
     def runner(job: JobRecord, staging_dir: Path) -> TrackManifest:
@@ -629,7 +641,7 @@ def _make_http_server(
     class AppHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: Any) -> None:
             return
 
         def _is_same_origin(self) -> bool:
@@ -650,7 +662,7 @@ def _make_http_server(
             self.wfile.write(body)
             self.close_connection = True
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             if self.path == "/api/health":
                 ok = ffmpeg_available_fn()
                 self._send_json(
@@ -674,7 +686,7 @@ def _make_http_server(
                 self.end_headers()
 
                 def write_sse(event_name: str, data: dict[str, Any]) -> None:
-                    frame = f"event: {event_name}\ndata: {json.dumps(data)}\n\n".encode("utf-8")
+                    frame = f"event: {event_name}\ndata: {json.dumps(data)}\n\n".encode()
                     self.wfile.write(frame)
                     self.wfile.flush()
 
@@ -692,7 +704,7 @@ def _make_http_server(
 
             self._send_json(404, {"error": "Not found"})
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             if self.path != "/api/jobs":
                 self._send_json(404, {"error": "Not found"})
                 return
@@ -825,9 +837,9 @@ def test_at07_http_sse_e2e_csrf_cross_origin_health_and_progress(tmp_path: Path)
             ev_data = {}
             for line in block.splitlines():
                 if line.startswith("event: "):
-                    ev_name = line[len("event: "):]
+                    ev_name = line[len("event: ") :]
                 elif line.startswith("data: "):
-                    ev_data = json.loads(line[len("data: "):])
+                    ev_data = json.loads(line[len("data: ") :])
             if ev_name:
                 events.append((ev_name, ev_data))
 

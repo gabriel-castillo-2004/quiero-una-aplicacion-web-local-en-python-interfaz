@@ -1670,3 +1670,131 @@ a.btn-secondary.btn-xs {
 .live-log-entry.is-warning {
   color: #fcd34d;
 }
+
+.advanced-options {
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  border-radius: 10px;
+  padding: 0.65rem 0.9rem;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.advanced-options > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--muted, #9ca3af);
+  user-select: none;
+}
+
+.advanced-options[open] > summary {
+  margin-bottom: 0.8rem;
+  color: var(--text, #f3f4f6);
+}
+
+.advanced-options-body {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.active-workers-cards {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+}
+
+.worker-card {
+  border: 1px solid rgba(139, 92, 246, 0.25);
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+  background: rgba(139, 92, 246, 0.06);
+  display: grid;
+  gap: 0.45rem;
+}
+
+.worker-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.worker-card-title {
+  font-size: 0.9rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worker-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.worker-card-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.worker-card-progress progress {
+  flex: 1;
+  height: 7px;
+}
+
+.worker-card-pct {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted, #9ca3af);
+  min-width: 2.5rem;
+  text-align: right;
+}
+
+.live-queue-info-col {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.live-queue-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.queue-pos-badge {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.alt-results-container {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.alt-candidate-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.monitor-empty-msg,
+.live-queue-empty {
+  padding: 0.65rem 0.25rem;
+  margin: 0;
+}
+
+#pause-queue-btn.is-paused {
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}

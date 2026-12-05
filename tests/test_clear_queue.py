@@ -14,12 +14,12 @@ Verifies:
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
 import sqlite3
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
@@ -155,9 +155,7 @@ def test_ui_has_vaciar_cola_buttons_in_library_downloads_and_telemetry(tmp_path:
             re.DOTALL,
         )
         assert tel_match is not None, "Missing #telemetry-card section"
-        assert "Vaciar cola" in tel_match.group(0), (
-            "Missing 'Vaciar cola' button in Telemetría"
-        )
+        assert "Vaciar cola" in tel_match.group(0), "Missing 'Vaciar cola' button in Telemetría"
 
         # Should appear at least 3 times with secondary button styling
         assert len(re.findall(r"Vaciar cola", html)) >= 3
@@ -288,8 +286,7 @@ def test_clear_queue_preserves_completed_db_records_and_mp3_files(tmp_path: Path
         # Verify SQLite state
         with sqlite3.connect(str(db_path)) as conn:
             remaining_statuses = [
-                row[0]
-                for row in conn.execute("SELECT status FROM queue_items").fetchall()
+                row[0] for row in conn.execute("SELECT status FROM queue_items").fetchall()
             ]
             assert remaining_statuses == ["COMPLETED"]
 

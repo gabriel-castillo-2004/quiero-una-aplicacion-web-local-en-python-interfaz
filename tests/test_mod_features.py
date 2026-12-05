@@ -5,12 +5,12 @@ All tests run completely offline using Flask's test_client(), tmp_path, and mock
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock, patch
 import sys
 import threading
 import time
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -84,14 +84,23 @@ def test_mod_ui_and_static_assets_return_200_offline(tmp_path: Path) -> None:
         assert "192" in html
         assert "m4a" in lower_html
 
-        for asset_path in ("/static/styles.css", "/static/app.js", "/static/favicon.svg", "/favicon.ico"):
+        for asset_path in (
+            "/static/styles.css",
+            "/static/app.js",
+            "/static/favicon.svg",
+            "/favicon.ico",
+        ):
             asset_resp = client.get(asset_path)
             assert asset_resp.status_code == 200, f"{asset_path} returned {asset_resp.status_code}"
             assert len(asset_resp.data) > 0
 
         js_text = client.get("/static/app.js").get_data(as_text=True)
         assert "/api/preview" in js_text
-        assert "<audio" in js_text.lower() or "createelement('audio')" in js_text.lower() or 'createelement("audio")' in js_text.lower()
+        assert (
+            "<audio" in js_text.lower()
+            or "createelement('audio')" in js_text.lower()
+            or 'createelement("audio")' in js_text.lower()
+        )
     finally:
         manager.shutdown()
 
@@ -135,8 +144,12 @@ def test_mod_preview_single_track_returns_metadata_without_downloading(
         assert resp.status_code == 200
         data = resp.get_json()
         assert data["title"] == "Sample Track"
-        assert (data.get("author") or data.get("channel") or data.get("uploader")) == "Sample Artist"
-        assert (data.get("thumbnail") or data.get("thumbnail_url")) == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        assert (
+            data.get("author") or data.get("channel") or data.get("uploader")
+        ) == "Sample Artist"
+        assert (
+            data.get("thumbnail") or data.get("thumbnail_url")
+        ) == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
         assert data.get("track_count") == 1
         assert mock_ydl.extract_info.call_count == 1
         _, kwargs = mock_ydl.extract_info.call_args
@@ -175,7 +188,9 @@ def test_mod_preview_playlist_returns_track_count_and_metadata(tmp_path: Path) -
         assert resp.status_code == 200
         data = resp.get_json()
         assert data["title"] == "Chill Vibes Mix"
-        assert (data.get("author") or data.get("channel") or data.get("uploader")) == "Curator Channel"
+        assert (
+            data.get("author") or data.get("channel") or data.get("uploader")
+        ) == "Curator Channel"
         assert data.get("track_count") == 3
         assert data.get("is_playlist") is True
         _, kwargs = mock_ydl.extract_info.call_args
@@ -189,7 +204,9 @@ def test_mod_preview_rejects_invalid_url_and_missing_csrf(tmp_path: Path) -> Non
     try:
         client = app.test_client()
 
-        no_csrf = client.post("/api/preview", json={"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"})
+        no_csrf = client.post(
+            "/api/preview", json={"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+        )
         assert no_csrf.status_code == 403
 
         bad_url = client.post(

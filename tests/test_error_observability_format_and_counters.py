@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
@@ -52,7 +52,14 @@ class _StubDownloader:
         )
         return DownloadManifest(
             downloaded=("vid001",),
-            tracks=(TrackResult(track_id="vid001", title="Track One", status="downloaded", file_path=str(out_file)),),
+            tracks=(
+                TrackResult(
+                    track_id="vid001",
+                    title="Track One",
+                    status="downloaded",
+                    file_path=str(out_file),
+                ),
+            ),
         )
 
 
@@ -81,7 +88,12 @@ def _make_test_app(tmp_path: Path, downloader: Any | None = None):
 
 def test_ytdlp_format_selector_uses_unrestricted_bestaudio_best(tmp_path: Path) -> None:
     """Format selector must be 'bestaudio/best' without container constraints before FFmpeg."""
-    for audio_format, quality in (("mp3", "320"), ("mp3", "192"), ("m4a", "best"), ("original", "best")):
+    for audio_format, quality in (
+        ("mp3", "320"),
+        ("mp3", "192"),
+        ("m4a", "best"),
+        ("original", "best"),
+    ):
         req = DownloadRequest(
             url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             dest_dir=tmp_path / "music",
@@ -108,7 +120,12 @@ def test_telemetry_retains_last_50_failed_tracks_with_stage_and_error(tmp_path: 
         job_id = f"job-fail-{idx:03d}"
         persistence.enqueue_items(
             job_id,
-            [{"url": f"https://www.youtube.com/watch?v=fail{idx:07d}", "title": f"Failed Track {idx:03d}"}],
+            [
+                {
+                    "url": f"https://www.youtube.com/watch?v=fail{idx:07d}",
+                    "title": f"Failed Track {idx:03d}",
+                }
+            ],
         )
         persistence.update_queue_item(
             job_id,
@@ -131,7 +148,10 @@ def test_telemetry_retains_last_50_failed_tracks_with_stage_and_error(tmp_path: 
     assert len(history) == 50
     serialized = json.dumps(history)
     # Most recent entries should be preserved, oldest evicted
-    assert "Failed Track 054" in serialized or "Requested format is not available for track 054" in serialized
+    assert (
+        "Failed Track 054" in serialized
+        or "Requested format is not available for track 054" in serialized
+    )
     assert "Failed Track 000" not in serialized
 
 
@@ -152,7 +172,9 @@ def test_telemetry_ui_contains_detailed_error_inspector_and_copy_buttons(tmp_pat
         "Reintentar pista",
         "Copiar todos los errores",
     ):
-        assert required_text in combined, f"Missing Telemetría error inspector element: {required_text}"
+        assert required_text in combined, (
+            f"Missing Telemetría error inspector element: {required_text}"
+        )
 
 
 def test_telemetry_ui_contains_live_log_panel_with_filters_and_copy(tmp_path: Path) -> None:
@@ -195,9 +217,19 @@ def test_telemetry_failed_tracks_infer_stages_and_ytdlp_command(tmp_path: Path) 
 
     cases = [
         ("job-yt", "Track YT", "EXTRACTION_ERROR", "ERROR: Video unavailable"),
-        ("job-cookies", "Track Cookies", "AUTH_ERROR", "ERROR: Sign in to confirm you're not a bot (cookies required)"),
+        (
+            "job-cookies",
+            "Track Cookies",
+            "AUTH_ERROR",
+            "ERROR: Sign in to confirm you're not a bot (cookies required)",
+        ),
         ("job-sc", "Track SC", "NETWORK_ERROR", "ERROR: SoundCloud scsearch1 fallback failed"),
-        ("job-ffmpeg", "Track FFmpeg", "FFMPEG_ERROR", "ERROR: Postprocessing: ffmpeg exited with code 1"),
+        (
+            "job-ffmpeg",
+            "Track FFmpeg",
+            "FFMPEG_ERROR",
+            "ERROR: Postprocessing: ffmpeg exited with code 1",
+        ),
     ]
     for job_id, title, cat, detail in cases:
         persistence.enqueue_items(

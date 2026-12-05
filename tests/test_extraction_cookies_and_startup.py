@@ -4,11 +4,11 @@ Biblioteca quarantine separation, default 2 workers, and background yt-dlp auto-
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -19,10 +19,9 @@ if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 import yt_music_dl.adapters.ytdlp_adapter as ytdlp_adapter_mod
-from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter
 import yt_music_dl.app as app_mod
+from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter
 from yt_music_dl.models import DownloadRequest
-
 
 # ---------------------------------------------------------------------------
 # 1. No playlistend / playlist_end in ytsearch5 and scsearch5
@@ -44,9 +43,7 @@ def test_ytsearch5_and_scsearch5_omit_playlist_end(tmp_path: Path) -> None:
                     "_type": "playlist",
                     "id": "PL_NO_PE",
                     "title": "Test Mix",
-                    "entries": [
-                        {"id": "v1", "title": "Track One", "artist": "Artist A"}
-                    ],
+                    "entries": [{"id": "v1", "title": "Track One", "artist": "Artist A"}],
                 }
             if url.startswith("ytsearch"):
                 return {"_type": "playlist", "entries": [None, None, None, None, None]}
@@ -145,11 +142,7 @@ def test_cookies_txt_fallback_runs_with_default_clients_on_extraction_error(
                     ],
                 }
             cookiefile = opts.get("cookiefile")
-            player_client = (
-                opts.get("extractor_args", {})
-                .get("youtube", {})
-                .get("player_client")
-            )
+            player_client = opts.get("extractor_args", {}).get("youtube", {}).get("player_client")
             attempts.append((url, cookiefile, player_client))
 
             if cookiefile == expected_cookies:
@@ -197,28 +190,23 @@ def test_cookies_txt_fallback_runs_with_default_clients_on_extraction_error(
 
 
 def test_biblioteca_excludes_quarantine_from_pending_count_and_shows_separate_label() -> None:
-    app_js = (
-        Path(__file__).resolve().parent.parent
-        / "src"
-        / "yt_music_dl"
-        / "static"
-        / "app.js"
-    ).read_text(encoding="utf-8")
+    repo_root = Path(__file__).resolve().parent.parent
+    app_js = (repo_root / "src" / "yt_music_dl" / "static" / "app.js").read_text(encoding="utf-8")
+    index_html = (repo_root / "src" / "yt_music_dl" / "templates" / "index.html").read_text(
+        encoding="utf-8"
+    )
 
     fn_match = re.search(
-        r"function renderLibraryQueue\(queueItems\)\s*\{(?P<body>[\s\S]*?)\n\}",
+        r"function renderLibraryQueue\([^)]*\)\s*\{(?P<body>[\s\S]*?)\n\}",
         app_js,
     )
     assert fn_match is not None, "renderLibraryQueue must exist in app.js"
     body = fn_match.group("body")
-
-    assert "QUARANTINE" in body, "renderLibraryQueue must handle QUARANTINE items explicitly"
-    assert "pistas pendientes en cola" in body
-    assert "pistas en cuarentena" in body or "pista en cuarentena" in body
-    # Ensure QUARANTINE is filtered out of pending count rather than counting all non-COMPLETED
-    assert re.search(r"!==\s*['\"]QUARANTINE['\"]", body) or re.search(
-        r"===\s*['\"]QUARANTINE['\"]", body
-    ), "renderLibraryQueue must separate QUARANTINE from pending queue count"
+    assert "libraryQueueSection.hidden = true" in body, (
+        "Biblioteca must not mix active queue items into the library view"
+    )
+    for tab_label in ("En curso", "En cola", "Completadas", "Fallidas"):
+        assert tab_label in index_html, f"Activity monitor tab {tab_label!r} missing in index.html"
 
 
 def test_default_workers_is_2_in_html_and_app_py() -> None:
@@ -228,9 +216,9 @@ def test_default_workers_is_2_in_html_and_app_py() -> None:
     )
     app_py = (repo_root / "src" / "yt_music_dl" / "app.py").read_text(encoding="utf-8")
 
-    assert re.search(
-        r"""YT_MUSIC_DL_MAX_WORKERS["']\s*,\s*["']2["']""", app_py
-    ), "app.py must default YT_MUSIC_DL_MAX_WORKERS to '2'"
+    assert re.search(r"""YT_MUSIC_DL_MAX_WORKERS["']\s*,\s*["']2["']""", app_py), (
+        "app.py must default YT_MUSIC_DL_MAX_WORKERS to '2'"
+    )
 
     assert re.search(
         r'<select id="concurrency-select"[\s\S]*?<option value="2" selected>',

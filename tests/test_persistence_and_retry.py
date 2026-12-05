@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import importlib
 import inspect
-from pathlib import Path
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -32,7 +32,6 @@ from yt_music_dl.models import (
     ProgressSnapshot,
     TrackResult,
 )
-
 
 _ORIGINAL_PORTS = {
     "DownloaderPort",
@@ -175,9 +174,7 @@ def _build_persistent_manager(
                 kwargs[param_name] = store_path
                 break
         else:
-            pytest.fail(
-                "JobManager.__init__ must accept a persistence store or path parameter"
-            )
+            pytest.fail("JobManager.__init__ must accept a persistence store or path parameter")
 
     manager = JobManager(**kwargs)
     return manager, store

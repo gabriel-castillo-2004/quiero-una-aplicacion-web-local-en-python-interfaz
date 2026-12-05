@@ -5,15 +5,17 @@ All tests run offline using Flask's test_client(), tmp_path, and mocked yt-dlp.
 
 from __future__ import annotations
 
+import sys
+import time
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
-import sys
-import time
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
+
+import contextlib
 
 from yt_music_dl.adapters.fs_adapter import LocalFileSystemAdapter
 from yt_music_dl.adapters.ytdlp_adapter import YtDlpAdapter, build_ytdlp_options
@@ -163,7 +165,9 @@ def test_playlist_progress_hooks_report_percentage_status_and_position_via_sse_a
             and "Canción 2 de 5" in s["message"]
             for s in observed_snapshots
         )
-        assert any(s["status"] == "postprocessing" and s["progress"] == 99.0 for s in observed_snapshots)
+        assert any(
+            s["status"] == "postprocessing" and s["progress"] == 99.0 for s in observed_snapshots
+        )
 
         sse_resp = client.get(f"/api/jobs/{job_id}/events")
         assert sse_resp.status_code == 200
@@ -224,8 +228,7 @@ def test_job_manager_runs_concurrent_pool_bounded_by_max_workers(tmp_path: Path)
 
             with active_lock:
                 active_count += 1
-                if active_count > max_observed_active:
-                    max_observed_active = active_count
+                max_observed_active = max(max_observed_active, active_count)
                 if active_count >= 2:
                     two_running.set()
 
@@ -387,10 +390,8 @@ def test_concurrent_jobs_publish_isolated_events_to_event_bus(tmp_path: Path) ->
             is_cancelled: Any,
         ) -> DownloadManifest:
             vid = request.url.split("=")[-1]
-            try:
+            with contextlib.suppress(threading.BrokenBarrierError):
                 barrier.wait()
-            except threading.BrokenBarrierError:
-                pass
             on_progress(
                 ProgressSnapshot(
                     job_id="",
@@ -570,14 +571,18 @@ def test_duplicate_skipping_and_force_redownload_via_sqlite_store(tmp_path: Path
                 if vid in archived:
                     skipped.append(vid)
                     results.append(
-                        TrackResult(track_id=vid, title=title, status="skipped", reason="Already in archive")
+                        TrackResult(
+                            track_id=vid, title=title, status="skipped", reason="Already in archive"
+                        )
                     )
                     continue
                 out_file = staging_dir / f"{idx:02d} - {title}.mp3"
                 out_file.write_bytes(b"audio-data")
                 downloaded.append(vid)
                 results.append(
-                    TrackResult(track_id=vid, title=title, status="downloaded", file_path=str(out_file))
+                    TrackResult(
+                        track_id=vid, title=title, status="downloaded", file_path=str(out_file)
+                    )
                 )
             return DownloadManifest(
                 downloaded=tuple(downloaded),
@@ -681,4 +686,3 @@ def test_ui_exposes_skip_duplicates_checkbox_and_wiring(tmp_path: Path) -> None:
         assert "skip_duplicates" in app_js
     finally:
         manager.shutdown()
-

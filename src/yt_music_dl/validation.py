@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qs, unquote, urlparse, urlunparse
-import re
 
 from yt_music_dl.ports import FileSystemPort
 

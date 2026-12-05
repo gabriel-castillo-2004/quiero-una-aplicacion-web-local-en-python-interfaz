@@ -6,14 +6,14 @@ All tests run completely offline using Flask's test_client(), tmp_path, and mock
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock
 import io
 import sys
 import threading
 import time
 import zipfile
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
@@ -363,7 +363,13 @@ def test_sequential_batch_queue_does_not_interrupt_active_job(tmp_path: Path) ->
             out.write_bytes(b"ID3" + b"\x00" * 64)
             return DownloadManifest(
                 downloaded=(f"Track {len(execution_order)}",),
-                tracks=(TrackResult(track_id=f"id{len(execution_order)}", title=f"Track {len(execution_order)}", status="downloaded"),),
+                tracks=(
+                    TrackResult(
+                        track_id=f"id{len(execution_order)}",
+                        title=f"Track {len(execution_order)}",
+                        status="downloaded",
+                    ),
+                ),
             )
 
     fs = LocalFileSystemAdapter()
@@ -436,9 +442,7 @@ def test_sequential_batch_queue_does_not_interrupt_active_job(tmp_path: Path) ->
 
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
-            statuses = [
-                manager.get_job(jid).status for jid in (job1_id, job2_id, job3_id)
-            ]
+            statuses = [manager.get_job(jid).status for jid in (job1_id, job2_id, job3_id)]
             if all(s == "completed" for s in statuses):
                 break
             time.sleep(0.02)
@@ -600,9 +604,7 @@ def test_single_track_job_does_not_generate_m3u(tmp_path: Path) -> None:
             (staging_dir / "Single Song.mp3").write_bytes(b"ID3" + b"\x01" * 64)
             return DownloadManifest(
                 downloaded=("Single Song",),
-                tracks=(
-                    TrackResult(track_id="vid1", title="Single Song", status="downloaded"),
-                ),
+                tracks=(TrackResult(track_id="vid1", title="Single Song", status="downloaded"),),
             )
 
     fs = LocalFileSystemAdapter()

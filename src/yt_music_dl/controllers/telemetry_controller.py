@@ -107,4 +107,16 @@ def create_telemetry_blueprint(*, job_manager: JobManager, fs: FileSystemPort) -
         )
         return jsonify(result), 200
 
+    @bp.post("/api/telemetry/dismiss-failed")
+    def dismiss_failed() -> tuple[Response, int]:
+        payload: dict[str, Any] = request.get_json(silent=True) or {}
+        job_id = str(payload.get("job_id") or "").strip() or None
+        video_id = str(payload.get("video_id") or "").strip() or None
+        url = str(payload.get("url") or "").strip() or None
+        dismiss_fn = getattr(job_manager, "dismiss_failed_track", None)
+        deleted = int(dismiss_fn(job_id=job_id, video_id=video_id, url=url)) if callable(dismiss_fn) else 0
+        telemetry_fn = getattr(job_manager, "get_telemetry", None)
+        telemetry = telemetry_fn() if callable(telemetry_fn) else dict(_DEFAULT_TELEMETRY)
+        return jsonify({"ok": True, "deleted": deleted, "telemetry": telemetry}), 200
+
     return bp

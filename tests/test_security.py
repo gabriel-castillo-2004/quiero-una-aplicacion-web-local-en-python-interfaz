@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
-import os
-import sys
 
 import pytest
 
@@ -102,9 +102,7 @@ def test_validate_youtube_url_rejects_malicious_and_disallowed_urls(malicious_ur
         "https://youtube.com.attacker.tld/watch?v=123",
     ],
 )
-def test_api_endpoints_reject_malicious_urls_with_400(
-    tmp_path: Path, malicious_url: str
-) -> None:
+def test_api_endpoints_reject_malicious_urls_with_400(tmp_path: Path, malicious_url: str) -> None:
     app, manager = _build_test_app(tmp_path)
     dest_dir = tmp_path / "downloads"
     dest_dir.mkdir()
@@ -234,18 +232,18 @@ def test_promote_file_raises_when_resolved_target_escapes_dest_dir(tmp_path: Pat
             return outside / "escaped.mp3"
         return original_resolve(self, strict=strict)
 
-    with patch.object(Path, "resolve", fake_resolve):
-        with pytest.raises(ValueError, match="outside destination"):
-            fs.promote_file(src_file, dest)
+    with (
+        patch.object(Path, "resolve", fake_resolve),
+        pytest.raises(ValueError, match="outside destination"),
+    ):
+        fs.promote_file(src_file, dest)
 
     assert src_file.exists()
     assert not (outside / "escaped.mp3").exists()
 
 
 def test_waitress_binds_to_127_0_0_1_by_default() -> None:
-    env_without_host_port = {
-        k: v for k, v in os.environ.items() if k not in {"HOST", "PORT"}
-    }
+    env_without_host_port = {k: v for k, v in os.environ.items() if k not in {"HOST", "PORT"}}
     with (
         patch.dict(os.environ, env_without_host_port, clear=True),
         patch("waitress.serve") as mock_serve,
@@ -262,9 +260,7 @@ def test_waitress_binds_to_127_0_0_1_by_default() -> None:
     "bad_host",
     ["evil.com:8081", "0.0.0.0:8081", "192.168.1.10:8081"],
 )
-def test_local_host_header_security_rejects_non_local_hosts(
-    tmp_path: Path, bad_host: str
-) -> None:
+def test_local_host_header_security_rejects_non_local_hosts(tmp_path: Path, bad_host: str) -> None:
     app, manager = _build_test_app(tmp_path)
     try:
         client = app.test_client()

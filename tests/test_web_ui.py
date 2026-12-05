@@ -11,10 +11,6 @@ Verifies that:
 
 from __future__ import annotations
 
-from html.parser import HTMLParser
-from http.client import HTTPConnection
-from pathlib import Path
-from urllib.parse import urljoin, urlparse
 import json
 import os
 import re
@@ -22,7 +18,10 @@ import socket
 import subprocess
 import sys
 import time
-
+from html.parser import HTMLParser
+from http.client import HTTPConnection
+from pathlib import Path
+from urllib.parse import urljoin, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -82,12 +81,12 @@ def test_mod_server_reads_host_and_port_env_defaults() -> None:
     _, entrypoint_path = _find_server_entrypoint()
     source = entrypoint_path.read_text(encoding="utf-8")
 
-    assert re.search(r"""os\.(?:environ\.get|getenv)\(\s*["']HOST["']\s*,\s*["']127\.0\.0\.1["']\s*\)""", source), (
-        f"{entrypoint_path} must read HOST from environment with default '127.0.0.1'."
-    )
-    assert re.search(r"""os\.(?:environ\.get|getenv)\(\s*["']PORT["']\s*,\s*["']?8081["']?\s*\)""", source), (
-        f"{entrypoint_path} must read PORT from environment with default 8081."
-    )
+    assert re.search(
+        r"""os\.(?:environ\.get|getenv)\(\s*["']HOST["']\s*,\s*["']127\.0\.0\.1["']\s*\)""", source
+    ), f"{entrypoint_path} must read HOST from environment with default '127.0.0.1'."
+    assert re.search(
+        r"""os\.(?:environ\.get|getenv)\(\s*["']PORT["']\s*,\s*["']?8081["']?\s*\)""", source
+    ), f"{entrypoint_path} must read PORT from environment with default 8081."
 
 
 def test_mod_live_server_serves_real_ui_and_static_assets_without_404() -> None:
@@ -139,8 +138,12 @@ def test_mod_live_server_serves_real_ui_and_static_assets_without_404() -> None:
         else:
             raise AssertionError(f"Server did not become ready on 127.0.0.1:{port}: {last_err}")
 
-        assert "text/html" in content_type.lower(), f"Unexpected Content-Type for '/': {content_type}"
-        assert "Static Web App" not in html_body, "GET / still serves the empty 'Static Web App' template."
+        assert "text/html" in content_type.lower(), (
+            f"Unexpected Content-Type for '/': {content_type}"
+        )
+        assert "Static Web App" not in html_body, (
+            "GET / still serves the empty 'Static Web App' template."
+        )
 
         lower_html = html_body.lower()
         assert "<form" in lower_html, "Real UI must include a download form."
@@ -176,7 +179,9 @@ def test_mod_live_server_serves_real_ui_and_static_assets_without_404() -> None:
             resp = conn.getresponse()
             data = resp.read()
             conn.close()
-            assert resp.status == 200, f"Static asset {asset_path} returned HTTP {resp.status} (expected 200)"
+            assert resp.status == 200, (
+                f"Static asset {asset_path} returned HTTP {resp.status} (expected 200)"
+            )
             assert len(data) > 0, f"Static asset {asset_path} returned empty body"
 
         conn = HTTPConnection("127.0.0.1", port, timeout=3)

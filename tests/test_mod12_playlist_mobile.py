@@ -5,13 +5,13 @@ All tests run completely offline using Flask's test_client(), tmp_path, and mock
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock
 import io
 import sys
 import time
 import zipfile
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
@@ -320,8 +320,12 @@ def test_mod12_playlist_zip_download_and_empty_or_missing_404(tmp_path: Path) ->
                 "Mi Playlist/01 - Track One.mp3",
                 "Mi Playlist/02 - Track Two.mp3",
             }
-            assert zf.read(next(n for n in zf.namelist() if "01 - Track One.mp3" in n)) == b"mp3-one"
-            assert zf.read(next(n for n in zf.namelist() if "02 - Track Two.mp3" in n)) == b"mp3-two"
+            assert (
+                zf.read(next(n for n in zf.namelist() if "01 - Track One.mp3" in n)) == b"mp3-one"
+            )
+            assert (
+                zf.read(next(n for n in zf.namelist() if "02 - Track Two.mp3" in n)) == b"mp3-two"
+            )
         zip_resp.close()
 
         assert client.get("/api/jobs/nonexistent/zip").status_code == 404

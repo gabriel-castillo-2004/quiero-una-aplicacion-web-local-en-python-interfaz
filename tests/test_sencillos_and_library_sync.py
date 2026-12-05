@@ -6,11 +6,11 @@ All tests run completely offline using Flask's test_client(), tmp_path, and mock
 
 from __future__ import annotations
 
+import sys
+import time
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
-import sys
-import time
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
@@ -283,9 +283,7 @@ def test_sqlite_saved_playlists_persistence_and_upsert(tmp_path: Path) -> None:
     assert all_saved[0]["expected_count"] == 8
 
 
-def test_sync_playlist_queues_only_missing_tracks(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
+def test_sync_playlist_queues_only_missing_tracks(tmp_path: Path, monkeypatch: Any) -> None:
     """POST /api/library/sync-playlist inspects saved URL and queues only missing track indices."""
     music_dir = tmp_path / "downloads"
     pl_dir = music_dir / "Roadtrip Mix"
@@ -363,9 +361,7 @@ def test_sync_playlist_queues_only_missing_tracks(
         manager.shutdown()
 
 
-def test_sync_playlist_up_to_date_when_all_tracks_exist(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
+def test_sync_playlist_up_to_date_when_all_tracks_exist(tmp_path: Path, monkeypatch: Any) -> None:
     """POST /api/library/sync-playlist returns up_to_date without queueing when complete."""
     music_dir = tmp_path / "downloads"
     pl_dir = music_dir / "Complete Mix"

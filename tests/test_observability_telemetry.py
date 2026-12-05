@@ -5,11 +5,11 @@ circuit breaker, quarantine, and telemetry/diagnostics endpoints.
 
 from __future__ import annotations
 
-from pathlib import Path
 import sqlite3
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
@@ -56,7 +56,14 @@ class _StubDownloader:
         )
         return DownloadManifest(
             downloaded=("vid001",),
-            tracks=(TrackResult(track_id="vid001", title="Track One", status="downloaded", file_path=str(out_file)),),
+            tracks=(
+                TrackResult(
+                    track_id="vid001",
+                    title="Track One",
+                    status="downloaded",
+                    file_path=str(out_file),
+                ),
+            ),
         )
 
 
@@ -115,11 +122,13 @@ def test_sqlite_preserves_existing_tables_and_adds_queue_items(tmp_path: Path) -
 
         pl_row = conn.execute("SELECT name FROM playlists WHERE name='Mi Playlist'").fetchone()
         assert pl_row is not None
-        tr_row = conn.execute("SELECT video_id FROM downloaded_tracks WHERE video_id='vid999'").fetchone()
+        tr_row = conn.execute(
+            "SELECT video_id FROM downloaded_tracks WHERE video_id='vid999'"
+        ).fetchone()
         assert tr_row is not None
 
         cols = {row[1] for row in conn.execute("PRAGMA table_info(queue_items)").fetchall()}
-        for required_col in {
+        for required_col in (
             "status",
             "t_extract_ms",
             "t_download_ms",
@@ -127,7 +136,7 @@ def test_sqlite_preserves_existing_tables_and_adds_queue_items(tmp_path: Path) -
             "total_ms",
             "error_category",
             "error_detail",
-        }:
+        ):
             assert required_col in cols, f"Missing column {required_col} in queue_items"
 
 
@@ -192,7 +201,14 @@ def test_playlist_enqueue_persists_queue_items_immediately(tmp_path: Path) -> No
         with sqlite3.connect(str(db_path)) as conn:
             rows = conn.execute("SELECT status FROM queue_items").fetchall()
         assert len(rows) >= 2
-        allowed_states = {"PENDING", "EXTRACTING", "DOWNLOADING", "POSTPROCESSING", "COMPLETED", "QUARANTINE"}
+        allowed_states = {
+            "PENDING",
+            "EXTRACTING",
+            "DOWNLOADING",
+            "POSTPROCESSING",
+            "COMPLETED",
+            "QUARANTINE",
+        }
         assert all(row[0] in allowed_states for row in rows)
     finally:
         gate.set()
@@ -208,10 +224,14 @@ def test_quarantine_after_three_failures_without_stopping_queue(tmp_path: Path) 
             out_file.write_bytes(b"ID3" + b"\x00" * 64)
             return DownloadManifest(
                 downloaded=("good1",),
-                tracks=(TrackResult(track_id="good1", title="Good", status="downloaded", file_path=str(out_file)),),
+                tracks=(
+                    TrackResult(
+                        track_id="good1", title="Good", status="downloaded", file_path=str(out_file)
+                    ),
+                ),
             )
 
-    app, _, manager, db_path = _make_test_app(tmp_path, downloader=_QuarantineDownloader())
+    _app, _, manager, db_path = _make_test_app(tmp_path, downloader=_QuarantineDownloader())
     dest_dir = tmp_path / "music"
     dest_dir.mkdir()
 
@@ -228,7 +248,7 @@ def test_quarantine_after_three_failures_without_stopping_queue(tmp_path: Path) 
         quality="192",
     )
 
-    bad_job = manager.submit_job(bad_req)
+    manager.submit_job(bad_req)
     good_job = manager.submit_job(good_req)
 
     deadline = time.monotonic() + 5.0
@@ -273,11 +293,15 @@ def test_ui_contains_engine_health_pill_and_telemetry_tab(tmp_path: Path) -> Non
 def test_compute_latency_state_and_classify_error() -> None:
     from yt_music_dl.adapters.ytdlp_adapter import classify_error, compute_latency_state
 
-    assert compute_latency_state(phase_elapsed_s=5.0, heartbeat_idle_s=1.0, speed_bps=250_000.0) == (
+    assert compute_latency_state(
+        phase_elapsed_s=5.0, heartbeat_idle_s=1.0, speed_bps=250_000.0
+    ) == (
         "HEALTHY",
         "Normal",
     )
-    assert compute_latency_state(phase_elapsed_s=15.0, heartbeat_idle_s=2.0, speed_bps=250_000.0) == (
+    assert compute_latency_state(
+        phase_elapsed_s=15.0, heartbeat_idle_s=2.0, speed_bps=250_000.0
+    ) == (
         "SLOW",
         "Lento / Throttling",
     )
@@ -351,18 +375,28 @@ def test_cover_cache_persistence_and_dedup(tmp_path: Path) -> None:
     assert cached["local_path"] == str(tmp_path / "cover.jpg")
 
     with sqlite3.connect(str(db_path)) as conn:
-        count = conn.execute("SELECT COUNT(*) FROM cover_cache WHERE cache_key = 'album:Test Album'").fetchone()[0]
+        count = conn.execute(
+            "SELECT COUNT(*) FROM cover_cache WHERE cache_key = 'album:Test Album'"
+        ).fetchone()[0]
     assert count == 1
 
     downloader = YtDlpAdapter()
-    first = downloader._cache_cover_key("https://i.ytimg.com/vi/111/hqdefault.jpg", album="Shared Album")
-    second = downloader._cache_cover_key("https://i.ytimg.com/vi/222/hqdefault.jpg", album="Shared Album")
+    first = downloader._cache_cover_key(
+        "https://i.ytimg.com/vi/111/hqdefault.jpg", album="Shared Album"
+    )
+    second = downloader._cache_cover_key(
+        "https://i.ytimg.com/vi/222/hqdefault.jpg", album="Shared Album"
+    )
     assert first == "https://i.ytimg.com/vi/111/hqdefault.jpg"
     assert second == "https://i.ytimg.com/vi/111/hqdefault.jpg"
 
 
 def test_watchdog_aborts_stalled_download_and_allows_advancing_track(tmp_path: Path) -> None:
-    from yt_music_dl.adapters.ytdlp_adapter import FatalDownloadError, StalledDownloadError, YtDlpAdapter
+    from yt_music_dl.adapters.ytdlp_adapter import (
+        FatalDownloadError,
+        StalledDownloadError,
+        YtDlpAdapter,
+    )
 
     stalled_snapshots: list[ProgressSnapshot] = []
 
@@ -380,7 +414,14 @@ def test_watchdog_aborts_stalled_download_and_allows_advancing_track(tmp_path: P
             # Sleep longer than watchdog_timeout_s without advancing bytes, then fire hook
             time.sleep(0.25)
             for hook in self._hooks:
-                hook({"status": "downloading", "downloaded_bytes": 0, "total_bytes": 1000, "info_dict": {"title": "Stuck"}})
+                hook(
+                    {
+                        "status": "downloading",
+                        "downloaded_bytes": 0,
+                        "total_bytes": 1000,
+                        "info_dict": {"title": "Stuck"},
+                    }
+                )
             return {}
 
     stalled_dl = YtDlpAdapter(
@@ -396,8 +437,14 @@ def test_watchdog_aborts_stalled_download_and_allows_advancing_track(tmp_path: P
         quality="192",
     )
     try:
-        stalled_dl.download(req, tmp_path / "staging_stall", tmp_path / "archive.txt", stalled_snapshots.append, lambda: False)
-        assert False, "Expected FatalDownloadError wrapping StalledDownloadError"
+        stalled_dl.download(
+            req,
+            tmp_path / "staging_stall",
+            tmp_path / "archive.txt",
+            stalled_snapshots.append,
+            lambda: False,
+        )
+        raise AssertionError("Expected FatalDownloadError wrapping StalledDownloadError")
     except FatalDownloadError as exc:
         assert isinstance(exc.__cause__, StalledDownloadError)
     assert any(s.latency_state == "STALLED" for s in stalled_snapshots)
@@ -536,7 +583,14 @@ def test_telemetry_records_phase_timings_and_engine_health(tmp_path: Path) -> No
             )
             return DownloadManifest(
                 downloaded=("vid001",),
-                tracks=(TrackResult(track_id="vid001", title="Track One", status="downloaded", file_path=str(out_file)),),
+                tracks=(
+                    TrackResult(
+                        track_id="vid001",
+                        title="Track One",
+                        status="downloaded",
+                        file_path=str(out_file),
+                    ),
+                ),
             )
 
     app, _, manager, db_path = _make_test_app(tmp_path, downloader=_TimedDownloader())
@@ -670,5 +724,3 @@ def test_ui_clean_tabs_collapsible_queue_and_cooldown_pill(tmp_path: Path) -> No
     # 3. Cooldown pill label and retry button hidden while active
     assert "Enfriamiento YouTube" in js
     assert "retryBtn.hidden = true" in js
-
-
