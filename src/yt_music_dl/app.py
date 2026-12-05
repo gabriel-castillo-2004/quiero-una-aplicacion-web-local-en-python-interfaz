@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -116,15 +117,25 @@ def create_app(
 
 
 def _trigger_ytdlp_auto_update() -> None:
-    """Launch a non-blocking background yt-dlp upgrade via pip."""
-    try:
-        subprocess.Popen(
-            [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        _LOGGER.warning("No se pudo iniciar la actualización automática de yt-dlp: %s", exc)
+    """Launch a non-blocking background yt-dlp upgrade via pip with an explicit timeout."""
+
+    def _run_upgrade() -> None:
+        try:
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=120,
+                check=False,
+            )
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            _LOGGER.warning("No se pudo iniciar la actualización automática de yt-dlp: %s", exc)
+
+    threading.Thread(
+        target=_run_upgrade,
+        name="ytdlp-auto-update",
+        daemon=True,
+    ).start()
 
 
 def _parse_int_env(
