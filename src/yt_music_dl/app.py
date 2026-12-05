@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
+import logging
 import os
 import secrets
 import shutil
@@ -28,6 +28,7 @@ from yt_music_dl.job_manager import JobManager
 from yt_music_dl.ports import EventBusPort, FileSystemPort, PreflightPort
 
 ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
+_LOGGER = logging.getLogger(__name__)
 
 
 def _is_valid_local_host(host_header: str | None) -> bool:
@@ -67,19 +68,8 @@ def _run_startup_preflight(app: Flask, preflight: PreflightPort) -> dict[str, An
     return summary
 
 
-def create_app(
-    *,
-    job_manager: JobManager,
-    event_bus: EventBusPort,
-    fs: FileSystemPort,
-    preflight: PreflightPort,
-    csrf_token: str | None = None,
-) -> Flask:
-    """Construct and configure the Flask application without global side effects."""
-    app = Flask(__name__, template_folder="templates")
-    token = csrf_token or secrets.token_hex(24)
-    app.config["CSRF_TOKEN"] = token
-    app.config["STARTUP_PREFLIGHT"] = _run_startup_preflight(app, preflight)
+def _register_security_middleware(app: Flask, token: str) -> None:
+    """Attach local Host, Origin, and CSRF validation to the Flask app."""
 
     @app.before_request
     def _enforce_local_security() -> Response | tuple[Response, int] | None:
@@ -95,13 +85,31 @@ def create_app(
                 return jsonify({"error": "Invalid CSRF token"}), 403
         return None
 
+
+def create_app(
+    *,
+    job_manager: JobManager,
+    event_bus: EventBusPort,
+    fs: FileSystemPort,
+    preflight: PreflightPort,
+    csrf_token: str | None = None,
+    preview_adapter: YtDlpAdapter | None = None,
+) -> Flask:
+    """Construct and configure the Flask application without global side effects."""
+    app = Flask(__name__, template_folder="templates")
+    token = csrf_token or secrets.token_hex(24)
+    app.config["CSRF_TOKEN"] = token
+    app.config["STARTUP_PREFLIGHT"] = _run_startup_preflight(app, preflight)
+
+    _register_security_middleware(app, token)
+
     register_blueprints(
         app,
         job_manager=job_manager,
         event_bus=event_bus,
         fs=fs,
         preflight=preflight,
-        preview_adapter=YtDlpAdapter(),
+        preview_adapter=preview_adapter or YtDlpAdapter(),
         csrf_token=token,
     )
     return app
@@ -109,12 +117,35 @@ def create_app(
 
 def _trigger_ytdlp_auto_update() -> None:
     """Launch a non-blocking background yt-dlp upgrade via pip."""
-    with contextlib.suppress(Exception):
+    try:
         subprocess.Popen(
             [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        _LOGGER.warning("No se pudo iniciar la actualización automática de yt-dlp: %s", exc)
+
+
+def _parse_int_env(
+    raw: str,
+    default: int,
+    *,
+    name: str,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    """Parse an integer environment value with optional bounds and safe fallback."""
+    try:
+        value = int(raw)
+    except ValueError:
+        _LOGGER.warning("Valor inválido para %s=%r; usando %d", name, raw, default)
+        value = default
+    if minimum is not None:
+        value = max(minimum, value)
+    if maximum is not None:
+        value = min(maximum, value)
+    return value
 
 
 def main() -> None:
@@ -132,7 +163,13 @@ def main() -> None:
         os.environ.get("YT_MUSIC_DL_STATE_DB", str(Path.home() / ".yt_music_dl" / "state.db"))
     )
     store = SqlitePersistenceAdapter(store_path)
-    max_workers = max(1, min(int(os.environ.get("YT_MUSIC_DL_MAX_WORKERS", "2")), 6))
+    max_workers = _parse_int_env(
+        os.environ.get("YT_MUSIC_DL_MAX_WORKERS", "2"),
+        2,
+        name="YT_MUSIC_DL_MAX_WORKERS",
+        minimum=1,
+        maximum=6,
+    )
     job_manager = JobManager(
         downloader=downloader,
         fs=fs,
@@ -146,9 +183,16 @@ def main() -> None:
         event_bus=event_bus,
         fs=fs,
         preflight=preflight,
+        preview_adapter=downloader,
     )
     host = os.environ.get("HOST", "127.0.0.1")
-    port = int(os.environ.get("PORT", "8081"))
+    port = _parse_int_env(
+        os.environ.get("PORT", "8081"),
+        8081,
+        name="PORT",
+        minimum=1,
+        maximum=65535,
+    )
     try:
         serve(app, host=host, port=port)
     finally:
