@@ -61,9 +61,8 @@ def _infer_failed_stage_and_cmd(
         stage = "FFmpeg"
     elif "soundcloud" in lower or "scsearch" in lower:
         stage = "SoundCloud"
-    elif (
-        "cookie" in lower
-        or (request is not None and (request.use_brave_cookies or bool(request.cookies_file)))
+    elif "cookie" in lower or (
+        request is not None and (request.use_brave_cookies or bool(request.cookies_file))
     ):
         stage = "YT+Cookies"
     else:
@@ -152,7 +151,9 @@ class CircuitBreaker:
             return self._snapshot_unlocked()
 
     def _snapshot_unlocked(self) -> dict[str, Any]:
-        rem = max(0.0, self._cooldown_until_mono - time.monotonic()) if self._state == "OPEN" else 0.0
+        rem = (
+            max(0.0, self._cooldown_until_mono - time.monotonic()) if self._state == "OPEN" else 0.0
+        )
         return {
             "state": self._state,
             "consecutive_throttles": self._consecutive_throttles,
@@ -371,15 +372,16 @@ class JobManager:
         now = time.time()
         active_workers = [w for w in workers if w.get("status") not in {"idle"}]
         stalled_worker = bool(active_workers) and all(
-            w.get("last_heartbeat_at") is not None
-            and (now - float(w["last_heartbeat_at"])) > 90.0
+            w.get("last_heartbeat_at") is not None and (now - float(w["last_heartbeat_at"])) > 90.0
             for w in active_workers
         )
 
         health_state = "HEALTHY"
         health_label = "Saludable"
         if cb["state"] == "OPEN":
-            rem_s = max(0, round(float(cb.get("cooldown_remaining_s") or cb.get("cooldown_seconds") or 0)))
+            rem_s = max(
+                0, round(float(cb.get("cooldown_remaining_s") or cb.get("cooldown_seconds") or 0))
+            )
             health_state = "COOLDOWN"
             health_label = f"Enfriamiento YouTube · {rem_s}s"
         elif stalled_worker:
@@ -812,9 +814,7 @@ class JobManager:
         archive_path = job.request.dest_dir / "archive.txt"
         if job.request.skip_duplicates and self._store is not None:
             with self._archive_lock:
-                self._seed_archive_from_store(
-                    archive_path, audio_format=job.request.audio_format
-                )
+                self._seed_archive_from_store(archive_path, audio_format=job.request.audio_format)
         return staging_dir, archive_path
 
     def _make_progress_callback(
@@ -831,8 +831,12 @@ class JobManager:
                 job_id=job_id,
                 last_heartbeat_at=snap.last_heartbeat_at or time.time(),
             )
-            last_timings["t_extract_ms"] = max(last_timings["t_extract_ms"], normalized.t_extract_ms)
-            last_timings["t_download_ms"] = max(last_timings["t_download_ms"], normalized.t_download_ms)
+            last_timings["t_extract_ms"] = max(
+                last_timings["t_extract_ms"], normalized.t_extract_ms
+            )
+            last_timings["t_download_ms"] = max(
+                last_timings["t_download_ms"], normalized.t_download_ms
+            )
             last_timings["t_ffmpeg_ms"] = max(last_timings["t_ffmpeg_ms"], normalized.t_ffmpeg_ms)
 
             if normalized.latency_state == "SLOW":
@@ -858,13 +862,22 @@ class JobManager:
                 self._last_worker_log_sig[worker_idx] = sig
                 lower_msg = f"{phase_str} {msg_str}".lower()
                 log_stage = "YT"
-                if "ffmpeg" in lower_msg or "postprocess" in lower_msg or "recodif" in lower_msg or "convirtiendo" in lower_msg:
+                if (
+                    "ffmpeg" in lower_msg
+                    or "postprocess" in lower_msg
+                    or "recodif" in lower_msg
+                    or "convirtiendo" in lower_msg
+                ):
                     log_stage = "FFmpeg"
                 elif "soundcloud" in lower_msg or "scsearch" in lower_msg:
                     log_stage = "SoundCloud"
                 elif "cookie" in lower_msg:
                     log_stage = "YT+Cookies"
-                log_level = "warning" if normalized.latency_state in {"SLOW", "RETRYING", "STALLED"} else "info"
+                log_level = (
+                    "warning"
+                    if normalized.latency_state in {"SLOW", "RETRYING", "STALLED"}
+                    else "info"
+                )
                 if normalized.status == "failed" or normalized.error:
                     log_level = "error"
                 self._append_live_log(
@@ -1029,7 +1042,14 @@ class JobManager:
                     and not isinstance(exc, FatalDownloadError)
                 ):
                     self._emit_retry_state(
-                        job, job_id, worker_idx, attempt, max_attempts, failed_stage, category, err_str
+                        job,
+                        job_id,
+                        worker_idx,
+                        attempt,
+                        max_attempts,
+                        failed_stage,
+                        category,
+                        err_str,
                     )
                     continue
                 self._record_definitive_failure(
@@ -1049,7 +1069,9 @@ class JobManager:
         downloaded_count = len(manifest.downloaded)
         raw_total_ms = round((time.monotonic() - job_start_mono) * 1000.0, 1)
         has_block = any(
-            _is_youtube_block_error(str(item.get("reason") or ""), classify_error(str(item.get("reason") or "")))
+            _is_youtube_block_error(
+                str(item.get("reason") or ""), classify_error(str(item.get("reason") or ""))
+            )
             for item in manifest.failed
         )
         if has_block:
@@ -1083,12 +1105,13 @@ class JobManager:
         for failed_item in manifest.failed:
             f_id = str(failed_item.get("id") or "")
             f_title = str(failed_item.get("title") or f_id or "Pista fallida")
-            f_url = str(failed_item.get("url") or (f"https://www.youtube.com/watch?v={f_id}" if f_id else ""))
+            f_url = str(
+                failed_item.get("url")
+                or (f"https://www.youtube.com/watch?v={f_id}" if f_id else "")
+            )
             f_reason = str(failed_item.get("reason") or "Track failed")
             f_cat = classify_error(f_reason)
-            f_stage, f_cmd = _infer_failed_stage_and_cmd(
-                f_reason, f_cat, req_obj, f_url or f_title
-            )
+            f_stage, f_cmd = _infer_failed_stage_and_cmd(f_reason, f_cat, req_obj, f_url or f_title)
             self._append_live_log(
                 "error",
                 f"Pista en cuarentena ({f_stage}): {f_title} — {f_reason}",
@@ -1147,9 +1170,7 @@ class JobManager:
             self._jobs[job_id] = completed
 
         downloaded_ids = [
-            t.track_id
-            for t in manifest.tracks
-            if t.status == "downloaded" and t.track_id
+            t.track_id for t in manifest.tracks if t.status == "downloaded" and t.track_id
         ] or list(manifest.downloaded)
         if self._store is not None and downloaded_ids:
             with self._store_lock:
@@ -1260,7 +1281,11 @@ class JobManager:
 
             with self._archive_lock:
                 promoted = self._promote_staged_audio(staging_dir, job.request.dest_dir)
-                if not promoted and manifest.downloaded and (self._staging_root / "Sencillos").is_dir():
+                if (
+                    not promoted
+                    and manifest.downloaded
+                    and (self._staging_root / "Sencillos").is_dir()
+                ):
                     promoted = self._promote_staged_audio(self._staging_root, job.request.dest_dir)
                 if promoted:
                     self._write_playlist_m3u(promoted, job.request.dest_dir)
@@ -1335,7 +1360,9 @@ class JobManager:
                     ),
                     key=lambda p: p.name.lower(),
                 )
-                track_names = [t.name for t in all_tracks] if all_tracks else [t.name for t in tracks]
+                track_names = (
+                    [t.name for t in all_tracks] if all_tracks else [t.name for t in tracks]
+                )
             else:
                 track_names = [t.name for t in tracks]
             lines = ["#EXTM3U", *track_names]

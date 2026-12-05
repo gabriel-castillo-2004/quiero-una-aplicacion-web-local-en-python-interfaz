@@ -98,7 +98,9 @@ def test_mod16_inspect_single_track_uses_extract_flat(tmp_path: Path, url: str) 
         assert resp.status_code == 200
         data = resp.get_json()
         assert data["title"] == "Single Inspected Track"
-        assert (data.get("thumbnail") or data.get("thumbnail_url")) == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        assert (
+            data.get("thumbnail") or data.get("thumbnail_url")
+        ) == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
         assert data.get("duration") == 213
         assert isinstance(data.get("tracks"), list)
         assert len(captured_opts) == 1
@@ -155,7 +157,9 @@ def test_mod16_inspect_playlist_returns_tracks_and_metadata(tmp_path: Path) -> N
         assert resp.status_code == 200
         data = resp.get_json()
         assert data["title"] == "Inspectable Playlist"
-        assert (data.get("thumbnail") or data.get("thumbnail_url")) == "https://i.ytimg.com/vi/v1/hqdefault.jpg"
+        assert (
+            data.get("thumbnail") or data.get("thumbnail_url")
+        ) == "https://i.ytimg.com/vi/v1/hqdefault.jpg"
         assert len(captured_opts) == 1
         assert captured_opts[0].get("extract_flat") in {True, "in_playlist"}
 
@@ -418,7 +422,9 @@ def _build_ytdlp_adapter_with_cache(
                 kwargs[name] = max_entries
                 break
         else:
-            pytest.fail("YtDlpAdapter.__init__ must accept a configurable cache max_entries parameter")
+            pytest.fail(
+                "YtDlpAdapter.__init__ must accept a configurable cache max_entries parameter"
+            )
     return YtDlpAdapter(**kwargs)
 
 

@@ -163,12 +163,12 @@ def test_ui_exposes_live_worker_selector_in_descargas_and_telemetry_default_3(
 def test_app_defaults_max_workers_to_3_and_job_manager_supports_3_concurrent_workers(
     tmp_path: Path,
 ) -> None:
-    app_py = (
-        Path(__file__).resolve().parent.parent / "src" / "yt_music_dl" / "app.py"
-    ).read_text(encoding="utf-8")
-    assert re.search(
-        r"""YT_MUSIC_DL_MAX_WORKERS["']\s*,\s*["']2["']""", app_py
-    ), "app.py must default YT_MUSIC_DL_MAX_WORKERS to '2'."
+    app_py = (Path(__file__).resolve().parent.parent / "src" / "yt_music_dl" / "app.py").read_text(
+        encoding="utf-8"
+    )
+    assert re.search(r"""YT_MUSIC_DL_MAX_WORKERS["']\s*,\s*["']2["']""", app_py), (
+        "app.py must default YT_MUSIC_DL_MAX_WORKERS to '2'."
+    )
 
     app, _, manager = _make_test_app(tmp_path, max_workers=3)
     client = app.test_client()
@@ -184,9 +184,7 @@ def test_job_manager_dynamically_adjusts_active_workers_between_1_2_and_3(
 ) -> None:
     _, _, manager = _make_test_app(tmp_path, max_workers=3)
     try:
-        setter = getattr(manager, "set_max_workers", None) or getattr(
-            manager, "set_workers", None
-        )
+        setter = getattr(manager, "set_max_workers", None) or getattr(manager, "set_workers", None)
         assert callable(setter), (
             "JobManager must expose a method to dynamically adjust active workers."
         )
@@ -232,11 +230,7 @@ def test_api_telemetry_workers_endpoint_updates_live_concurrency_and_validates_i
 
 def test_frontend_js_syncs_descargas_and_telemetry_worker_selectors() -> None:
     app_js = (
-        Path(__file__).resolve().parent.parent
-        / "src"
-        / "yt_music_dl"
-        / "static"
-        / "app.js"
+        Path(__file__).resolve().parent.parent / "src" / "yt_music_dl" / "static" / "app.js"
     ).read_text(encoding="utf-8")
     assert "telemetry-workers-select" in app_js
     assert "/api/telemetry/workers" in app_js
@@ -463,11 +457,7 @@ def test_ytdlp_adapter_retries_tv_web_client_before_scsearch1_on_failed_extract(
         mock_ydl.__exit__.return_value = False
 
         def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
-            client_list = (
-                opts.get("extractor_args", {})
-                .get("youtube", {})
-                .get("player_client")
-            )
+            client_list = opts.get("extractor_args", {}).get("youtube", {}).get("player_client")
             attempts.append((url, client_list))
             if not download:
                 return {
@@ -491,9 +481,7 @@ def test_ytdlp_adapter_retries_tv_web_client_before_scsearch1_on_failed_extract(
                     "_type": "playlist",
                     "entries": [{"id": "yt_tvweb_ok", "title": "Starlight"}],
                 }
-            raise AssertionError(
-                f"Unexpected call url={url!r} player_client={client_list!r}"
-            )
+            raise AssertionError(f"Unexpected call url={url!r} player_client={client_list!r}")
 
         mock_ydl.extract_info.side_effect = fake_extract
         return mock_ydl
@@ -537,11 +525,7 @@ def test_ytdlp_adapter_falls_back_to_scsearch1_after_tv_web_also_fails(
         mock_ydl.__exit__.return_value = False
 
         def fake_extract(url: str, download: bool = True) -> dict[str, Any]:
-            client_list = (
-                opts.get("extractor_args", {})
-                .get("youtube", {})
-                .get("player_client")
-            )
+            client_list = opts.get("extractor_args", {}).get("youtube", {}).get("player_client")
             attempts.append((url, client_list))
             if not download:
                 return {

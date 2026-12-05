@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import secrets
 import shutil
@@ -108,14 +109,12 @@ def create_app(
 
 def _trigger_ytdlp_auto_update() -> None:
     """Launch a non-blocking background yt-dlp upgrade via pip."""
-    try:
+    with contextlib.suppress(Exception):
         subprocess.Popen(
             [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-    except Exception:
-        pass
 
 
 def main() -> None:

@@ -120,10 +120,14 @@ def test_media_integrity_validates_headers_and_marks_corrupt_pending(tmp_path: P
 
 def test_resilience_guard_url_domain_backoff_and_track_isolation() -> None:
     delays: list[float] = []
-    guard = ResilienceGuard(max_attempts=3, base_delay_s=1.0, max_delay_s=8.0, sleep_fn=delays.append)
+    guard = ResilienceGuard(
+        max_attempts=3, base_delay_s=1.0, max_delay_s=8.0, sleep_fn=delays.append
+    )
 
     assert "youtube.com" in guard.validate_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-    assert "music.youtube.com" in guard.validate_url("https://music.youtube.com/playlist?list=PL123")
+    assert "music.youtube.com" in guard.validate_url(
+        "https://music.youtube.com/playlist?list=PL123"
+    )
     with pytest.raises(ValidationError):
         guard.validate_url("https://evil-youtube.com/watch?v=123")
     with pytest.raises(ValidationError):
@@ -161,7 +165,9 @@ def test_library_curator_reconciles_disk_corrupt_and_sqlite(tmp_path: Path) -> N
     pl_dir.mkdir()
     (pl_dir / "01 - Track One.mp3").write_bytes(b"ID3\x03\x00\x00\x00\x00\x00\x00")
     (pl_dir / "02 - Corrupt Track.mp3").write_bytes(b"GARBAGE")
-    db.record_downloaded_ids(["v1", "v2"], audio_format="mp3")  # Even if in SQLite, corrupt file on disk must be retried!
+    db.record_downloaded_ids(
+        ["v1", "v2"], audio_format="mp3"
+    )  # Even if in SQLite, corrupt file on disk must be retried!
 
     tracks = [
         {"index": 1, "id": "v1", "title": "Track One", "url": "https://youtube.com/watch?v=v1"},

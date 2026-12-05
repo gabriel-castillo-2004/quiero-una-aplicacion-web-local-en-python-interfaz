@@ -234,7 +234,9 @@ class JobManager:
             job.cancel_event.set()
             if job.status == "queued":
                 job.status = "cancelled"
-                self._publish_locked(job_id, "status", {"status": "cancelled", "progress": job.progress})
+                self._publish_locked(
+                    job_id, "status", {"status": "cancelled", "progress": job.progress}
+                )
             return True
 
     def subscribe(self, job_id: str) -> tuple[dict[str, Any], queue.Queue[dict[str, Any]]] | None:
@@ -298,7 +300,9 @@ class JobManager:
         staging_dir.mkdir(parents=True, exist_ok=True)
         with self._lock:
             job.status = "running"
-            self._publish_locked(job_id, "status", {"job_id": job_id, "status": "running", "progress": 0})
+            self._publish_locked(
+                job_id, "status", {"job_id": job_id, "status": "running", "progress": 0}
+            )
 
         try:
             manifest = self.runner(job, staging_dir)
@@ -408,7 +412,10 @@ def test_at02_sanitizes_os_forbidden_chars_and_windows_reserved_names() -> None:
 
 
 def test_at02_preserves_two_digit_playlist_numeric_prefix() -> None:
-    assert sanitize_filename("Título: Canción?", playlist_index=1, ext="mp3") == "01 - Título_ Canción_.mp3"
+    assert (
+        sanitize_filename("Título: Canción?", playlist_index=1, ext="mp3")
+        == "01 - Título_ Canción_.mp3"
+    )
     assert sanitize_filename("Track Nine", playlist_index=9, ext="m4a") == "09 - Track Nine.m4a"
     assert sanitize_filename("Final Track", playlist_index=12, ext="mp3") == "12 - Final Track.mp3"
 
@@ -570,7 +577,12 @@ def test_at06_playlist_reports_differentiated_manifest_and_fatal_failure_marks_f
         {"id": "v1", "title": "Track One", "status": "ok"},
         {"id": "v2", "title": "Already Archived", "status": "archived"},
         {"id": "v3", "title": "Private video", "status": "unavailable", "reason": "Private video"},
-        {"id": "v4", "title": "Deleted video", "status": "unavailable", "reason": "Video unavailable"},
+        {
+            "id": "v4",
+            "title": "Deleted video",
+            "status": "unavailable",
+            "reason": "Video unavailable",
+        },
     ]
 
     def runner(job: JobRecord, staging_dir: Path) -> TrackManifest:
@@ -825,9 +837,9 @@ def test_at07_http_sse_e2e_csrf_cross_origin_health_and_progress(tmp_path: Path)
             ev_data = {}
             for line in block.splitlines():
                 if line.startswith("event: "):
-                    ev_name = line[len("event: "):]
+                    ev_name = line[len("event: ") :]
                 elif line.startswith("data: "):
-                    ev_data = json.loads(line[len("data: "):])
+                    ev_data = json.loads(line[len("data: ") :])
             if ev_name:
                 events.append((ev_name, ev_data))
 

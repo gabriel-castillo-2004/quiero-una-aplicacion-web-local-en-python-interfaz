@@ -60,9 +60,11 @@ class LibraryCurator:
         verify_integrity: bool = True,
     ) -> dict[str, Any]:
         """Compute missing track indices and metadata by reconciling disk files and SQLite records."""
-        present_indices, present_stems, valid_files, corrupt_removed = self._collect_valid_disk_state(
-            pl_dir,
-            verify_integrity=verify_integrity,
+        present_indices, present_stems, valid_files, corrupt_removed = (
+            self._collect_valid_disk_state(
+                pl_dir,
+                verify_integrity=verify_integrity,
+            )
         )
 
         downloaded_ids: set[str] = set()

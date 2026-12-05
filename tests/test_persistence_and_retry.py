@@ -174,9 +174,7 @@ def _build_persistent_manager(
                 kwargs[param_name] = store_path
                 break
         else:
-            pytest.fail(
-                "JobManager.__init__ must accept a persistence store or path parameter"
-            )
+            pytest.fail("JobManager.__init__ must accept a persistence store or path parameter")
 
     manager = JobManager(**kwargs)
     return manager, store

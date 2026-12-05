@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import sys
 from pathlib import Path
@@ -86,17 +87,17 @@ def _handle_health(fs: FileSystemPort, preflight: PreflightPort) -> tuple[Respon
     )
 
 
-def _handle_health_diagnostics(fs: FileSystemPort, preflight: PreflightPort) -> tuple[Response, int]:
+def _handle_health_diagnostics(
+    fs: FileSystemPort, preflight: PreflightPort
+) -> tuple[Response, int]:
     ffmpeg_info = preflight.check_ffmpeg()
     ytdlp_checker = getattr(preflight, "check_ytdlp", None)
     ytdlp_info = ytdlp_checker() if callable(ytdlp_checker) else _check_ytdlp_status()
 
     raw_dest = request.args.get("dest_dir") or str(fs.default_music_dir())
     disk_path = Path(raw_dest)
-    try:
+    with contextlib.suppress(Exception):
         disk_path = fs.resolve_dir(str(raw_dest))
-    except Exception:
-        pass
     while not disk_path.exists() and disk_path.parent != disk_path:
         disk_path = disk_path.parent
     if not disk_path.exists():
@@ -140,10 +141,8 @@ def _handle_pick_folder(fs: FileSystemPort) -> tuple[Response, int]:
 
         root = tk.Tk()
         root.withdraw()
-        try:
+        with contextlib.suppress(Exception):
             root.attributes("-topmost", True)
-        except Exception:
-            pass
         chosen = filedialog.askdirectory(
             initialdir=initial_dir if Path(initial_dir).is_dir() else str(fs.default_music_dir()),
             title="Seleccionar carpeta de destino",
@@ -162,10 +161,8 @@ def _handle_pick_folder(fs: FileSystemPort) -> tuple[Response, int]:
         )
     finally:
         if root is not None:
-            try:
+            with contextlib.suppress(Exception):
                 root.destroy()
-            except Exception:
-                pass
 
     if not chosen:
         return jsonify({"cancelled": True}), 200
@@ -193,7 +190,9 @@ def create_system_blueprint(
     @bp.get("/health")
     def liveness_health() -> tuple[Response, int]:
         check = preflight.check_ffmpeg()
-        return jsonify({"status": "ok", "ffmpeg_available": bool(check.get("available")), "details": check}), 200
+        return jsonify(
+            {"status": "ok", "ffmpeg_available": bool(check.get("available")), "details": check}
+        ), 200
 
     @bp.get("/api/health")
     def health() -> tuple[Response, int]:

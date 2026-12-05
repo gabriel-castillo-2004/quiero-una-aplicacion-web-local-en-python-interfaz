@@ -43,9 +43,7 @@ def test_ytsearch5_and_scsearch5_omit_playlist_end(tmp_path: Path) -> None:
                     "_type": "playlist",
                     "id": "PL_NO_PE",
                     "title": "Test Mix",
-                    "entries": [
-                        {"id": "v1", "title": "Track One", "artist": "Artist A"}
-                    ],
+                    "entries": [{"id": "v1", "title": "Track One", "artist": "Artist A"}],
                 }
             if url.startswith("ytsearch"):
                 return {"_type": "playlist", "entries": [None, None, None, None, None]}
@@ -144,11 +142,7 @@ def test_cookies_txt_fallback_runs_with_default_clients_on_extraction_error(
                     ],
                 }
             cookiefile = opts.get("cookiefile")
-            player_client = (
-                opts.get("extractor_args", {})
-                .get("youtube", {})
-                .get("player_client")
-            )
+            player_client = opts.get("extractor_args", {}).get("youtube", {}).get("player_client")
             attempts.append((url, cookiefile, player_client))
 
             if cookiefile == expected_cookies:
@@ -197,11 +191,7 @@ def test_cookies_txt_fallback_runs_with_default_clients_on_extraction_error(
 
 def test_biblioteca_excludes_quarantine_from_pending_count_and_shows_separate_label() -> None:
     app_js = (
-        Path(__file__).resolve().parent.parent
-        / "src"
-        / "yt_music_dl"
-        / "static"
-        / "app.js"
+        Path(__file__).resolve().parent.parent / "src" / "yt_music_dl" / "static" / "app.js"
     ).read_text(encoding="utf-8")
 
     fn_match = re.search(
@@ -227,9 +217,9 @@ def test_default_workers_is_2_in_html_and_app_py() -> None:
     )
     app_py = (repo_root / "src" / "yt_music_dl" / "app.py").read_text(encoding="utf-8")
 
-    assert re.search(
-        r"""YT_MUSIC_DL_MAX_WORKERS["']\s*,\s*["']2["']""", app_py
-    ), "app.py must default YT_MUSIC_DL_MAX_WORKERS to '2'"
+    assert re.search(r"""YT_MUSIC_DL_MAX_WORKERS["']\s*,\s*["']2["']""", app_py), (
+        "app.py must default YT_MUSIC_DL_MAX_WORKERS to '2'"
+    )
 
     assert re.search(
         r'<select id="concurrency-select"[\s\S]*?<option value="2" selected>',

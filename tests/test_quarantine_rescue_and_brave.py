@@ -345,9 +345,7 @@ def test_playlist_uses_flat_playlist_and_ytsearch1_without_direct_music_url_or_c
     assert all(u.startswith("ytsearch1:") for u, _ in download_calls)
     assert any("Kavinsky - Nightcall" in u for u, _ in download_calls)
     assert any("HOME - Resonance" in u for u, _ in download_calls)
-    assert all(
-        "music.youtube.com/watch" not in u for u, _ in download_calls
-    )
+    assert all("music.youtube.com/watch" not in u for u, _ in download_calls)
     for _, o in download_calls:
         assert "cookiefile" not in o
         assert "cookiesfrombrowser" not in o
@@ -445,9 +443,7 @@ def test_retry_quarantine_endpoint_resets_quarantined_tracks_without_duplicating
     assert done_rows == [("COMPLETED",)]
     assert quar_rows[0][0] in ("PENDING", "IN_PROGRESS", "COMPLETED")
     assert existing_mp3.exists()
-    assert all(
-        "vid_done0001" not in call.url for call in dl.calls
-    )
+    assert all("vid_done0001" not in call.url for call in dl.calls)
 
 
 # ---------------------------------------------------------------------------
@@ -632,11 +628,15 @@ def test_job_manager_defaults_to_single_concurrent_download(tmp_path: Path) -> N
     dest.mkdir()
 
     j1 = manager.submit_job(
-        DownloadRequest(url="https://www.youtube.com/watch?v=first000001", dest_dir=dest, audio_format="mp3")
+        DownloadRequest(
+            url="https://www.youtube.com/watch?v=first000001", dest_dir=dest, audio_format="mp3"
+        )
     )
     assert first_started.wait(timeout=2.0)
     j2 = manager.submit_job(
-        DownloadRequest(url="https://www.youtube.com/watch?v=second00002", dest_dir=dest, audio_format="mp3")
+        DownloadRequest(
+            url="https://www.youtube.com/watch?v=second00002", dest_dir=dest, audio_format="mp3"
+        )
     )
     time.sleep(0.1)
     release_first.set()
@@ -723,5 +723,3 @@ def test_retry_quarantine_resets_both_failed_and_quarantined_to_pending_without_
     assert fail_rows[0][0] in ("PENDING", "IN_PROGRESS", "COMPLETED")
     assert existing_mp3.exists()
     assert all("vid_done0001" not in call.url for call in dl.calls)
-
-

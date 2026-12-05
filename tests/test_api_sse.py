@@ -239,9 +239,7 @@ def test_event_bus_thread_safe_concurrent_track_progress_and_sse_isolation(
 
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
-            statuses = [
-                client.get(f"/api/jobs/{jid}").get_json()["status"] for jid in job_ids
-            ]
+            statuses = [client.get(f"/api/jobs/{jid}").get_json()["status"] for jid in job_ids]
             if all(s == "completed" for s in statuses):
                 break
             time.sleep(0.02)
@@ -368,4 +366,3 @@ def test_api_recovers_from_transient_rate_limit_and_reports_completion_via_sse(
         assert "completed" in sse_resp.get_data(as_text=True)
     finally:
         manager.shutdown()
-

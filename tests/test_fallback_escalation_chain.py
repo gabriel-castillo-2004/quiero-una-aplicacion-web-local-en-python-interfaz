@@ -117,8 +117,7 @@ def test_direct_url_does_not_repeat_identical_attempts_and_escalates_all_five_st
 
     # No consecutive identical strategy calls
     signatures = [
-        (a["url"], tuple(a["player_client"] or ()), a["cookiefile"])
-        for a in recorded_attempts
+        (a["url"], tuple(a["player_client"] or ()), a["cookiefile"]) for a in recorded_attempts
     ]
     for prev, curr in itertools.pairwise(signatures):
         assert prev != curr, f"Repeated identical strategy attempt: {curr}"

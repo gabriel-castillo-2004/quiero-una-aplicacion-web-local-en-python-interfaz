@@ -15,10 +15,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
-
-FFMPEG_CONCURRENCY = 2
-
 from yt_music_dl.models import (
     ALLOWED_AUDIO_FORMATS,
     DownloadManifest,
@@ -32,6 +28,10 @@ try:
     from yt_dlp.utils import match_filter_func as _ytdlp_match_filter_func
 except Exception:  # pragma: no cover
     _ytdlp_match_filter_func = None
+
+logger = logging.getLogger(__name__)
+
+FFMPEG_CONCURRENCY = 2
 
 _YT_SEARCH_MATCH_FILTER_EXPR = "!is_live & duration > 45 & duration < 14400"
 
@@ -58,7 +58,12 @@ class StalledDownloadError(RuntimeError):
 def classify_error(msg: str | None) -> str:
     """Classify an error message into a canonical quarantine category."""
     lower = (msg or "").lower()
-    if "429" in lower or "too many requests" in lower or "rate limit" in lower or "throttl" in lower:
+    if (
+        "429" in lower
+        or "too many requests" in lower
+        or "rate limit" in lower
+        or "throttl" in lower
+    ):
         return "HTTP_429"
     if "stalled" in lower or "atascado" in lower or "heartbeat" in lower:
         return "STALLED_HEARTBEAT"
@@ -144,6 +149,7 @@ def _is_cookie_lock_error(exc: Exception) -> bool:
         return True
     lower = str(exc).lower()
     return any(marker in lower for marker in _COOKIE_LOCK_MARKERS)
+
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _YTDLP_ID_ERR_RE = re.compile(r"\[youtube(?:[:\w]+)?\]\s+([A-Za-z0-9_-]{6,}):\s*(.+)")
@@ -344,9 +350,7 @@ def _build_outtmpl(staging_dir: Path, is_playlist: bool) -> str:
     """Build the yt-dlp output template for single tracks or playlists."""
     if is_playlist:
         return str(
-            staging_dir
-            / "%(playlist_title)s"
-            / "%(playlist_index&{:02d} - |)s%(title)s.%(ext)s"
+            staging_dir / "%(playlist_title)s" / "%(playlist_index&{:02d} - |)s%(title)s.%(ext)s"
         )
     return str(staging_dir / "Sencillos" / "%(title)s.%(ext)s")
 
@@ -1040,9 +1044,8 @@ class YtDlpAdapter:
 
         entries = info.get("entries") if isinstance(info, dict) else None
         if entries is not None:
-            playlist_folder = (
-                clean_track_title(str(info.get("title") or ""))
-                or str(info.get("title") or "Playlist")
+            playlist_folder = clean_track_title(str(info.get("title") or "")) or str(
+                info.get("title") or "Playlist"
             )
             for idx, entry in enumerate(entries, start=1):
                 self._process_playlist_entry(
@@ -1386,7 +1389,11 @@ class YtDlpAdapter:
                     or capture_logger.last_error
                     or "Video unavailable"
                 )
-                if allow_cookies_retry and not tried_cookies_file and _is_age_or_unavailable_error(reason):
+                if (
+                    allow_cookies_retry
+                    and not tried_cookies_file
+                    and _is_age_or_unavailable_error(reason)
+                ):
                     cookies_path = resolve_cookies_file(cookies_file_hint)
                     if cookies_path:
                         tried_cookies_file = True
@@ -1397,7 +1404,11 @@ class YtDlpAdapter:
                 raise
             except Exception as exc:
                 msg = str(exc)
-                if allow_cookies_retry and not tried_cookies_file and _is_age_or_unavailable_error(msg):
+                if (
+                    allow_cookies_retry
+                    and not tried_cookies_file
+                    and _is_age_or_unavailable_error(msg)
+                ):
                     cookies_path = resolve_cookies_file(cookies_file_hint)
                     if cookies_path:
                         tried_cookies_file = True
@@ -1408,11 +1419,11 @@ class YtDlpAdapter:
                     and not _is_bot_or_403_error(msg)
                     and attempt < self._max_retries
                 ):
-                    delay = self._backoff_base * (2 ** attempt)
+                    delay = self._backoff_base * (2**attempt)
                     attempt += 1
                     time.sleep(delay)
                     if is_cancelled():
-                        raise CancelledDownloadError("Download cancelled by user.")
+                        raise CancelledDownloadError("Download cancelled by user.") from exc
                     continue
                 return None, _clean_ytdlp_error_line(msg) or msg
 
@@ -1468,7 +1479,10 @@ class YtDlpAdapter:
         """Run ytsearch5: client fallbacks, scsearch5:, and optional cookies.txt retry."""
         yt_reason = initial_reason
         for client_list in (["android_vr", "ios"], ["tv", "web"]):
-            if client_list == ["tv", "web"] and "failed to extract media information" not in (yt_reason or "").lower():
+            if (
+                client_list == ["tv", "web"]
+                and "failed to extract media information" not in (yt_reason or "").lower()
+            ):
                 break
             entry, yt_reason = self._try_yt_search_client(
                 yt_url=yt_url,
@@ -1545,7 +1559,13 @@ class YtDlpAdapter:
             base_opts=base_opts,
             temp_dir=temp_dir,
         )
-        local_fatal = ("ffmpeg", "ffprobe", "permission denied", "no space left", "read-only file system")
+        local_fatal = (
+            "ffmpeg",
+            "ffprobe",
+            "permission denied",
+            "no space left",
+            "read-only file system",
+        )
 
         fast_entry, fast_reason = self._try_yt_search_client(
             yt_url=f"ytsearch1:{yt_query}",
@@ -1604,7 +1624,10 @@ class YtDlpAdapter:
             raise
         except Exception as exc:
             flat_error = _clean_ytdlp_error_line(str(exc)) or str(exc)
-            if any(m in flat_error.lower() for m in _FATAL_ERROR_MARKERS) and not request.track_metadata:
+            if (
+                any(m in flat_error.lower() for m in _FATAL_ERROR_MARKERS)
+                and not request.track_metadata
+            ):
                 raise FatalDownloadError(flat_error) from exc
 
         raw_entries = flat_info.get("entries") if isinstance(flat_info, dict) else None
@@ -1667,7 +1690,11 @@ class YtDlpAdapter:
         url_str = str(track_url) if track_url else None
 
         if vid in seen_archive_before:
-            return "skipped", vid, TrackResult(track_id=vid, title=title, status="skipped", url=url_str)
+            return (
+                "skipped",
+                vid,
+                TrackResult(track_id=vid, title=title, status="skipped", url=url_str),
+            )
 
         if not title or title.startswith("Pista "):
             reason = (
@@ -1734,27 +1761,31 @@ class YtDlpAdapter:
             return None
         ignored_exts = {".jpg", ".jpeg", ".png", ".webp", ".part", ".ytdl", ".txt"}
         raw_files = [
-            p for p in raw_dir.iterdir()
-            if p.is_file() and p.suffix.lower() not in ignored_exts
+            p for p in raw_dir.iterdir() if p.is_file() and p.suffix.lower() not in ignored_exts
         ]
         if not raw_files:
             return None
         raw_file = raw_files[0]
         thumb_files = [
-            p for p in raw_dir.iterdir()
+            p
+            for p in raw_dir.iterdir()
             if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
         ]
 
         final_dir = staging_dir / playlist_folder
         final_dir.mkdir(parents=True, exist_ok=True)
-        safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .") or f"Pista_{orig_index}"
+        safe_title = (
+            re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .") or f"Pista_{orig_index}"
+        )
         ext = request.audio_format
         final_file = final_dir / f"{orig_index:02d} - {safe_title}.{ext}"
 
         bitrate = "320" if request.quality == "320" else "192"
         cmd: list[str] = ["ffmpeg", "-y", "-i", str(raw_file)]
         if thumb_files and ext == "mp3":
-            cmd.extend(["-i", str(thumb_files[0]), "-map", "0:a", "-map", "1:v", "-id3v2_version", "3"])
+            cmd.extend(
+                ["-i", str(thumb_files[0]), "-map", "0:a", "-map", "1:v", "-id3v2_version", "3"]
+            )
         else:
             cmd.append("-vn")
 
@@ -1767,7 +1798,9 @@ class YtDlpAdapter:
 
         cmd.extend(["-metadata", f"title={title}", "-metadata", f"track={orig_index}"])
         meta = track_meta or {}
-        artist = str(meta.get("artist") or meta.get("uploader") or meta.get("channel") or "").strip()
+        artist = str(
+            meta.get("artist") or meta.get("uploader") or meta.get("channel") or ""
+        ).strip()
         album = str(meta.get("album") or playlist_folder or "").strip()
         raw_date = meta.get("release_year") or meta.get("release_date") or meta.get("upload_date")
         date_val = str(raw_date).strip()[:4] if raw_date else ""
@@ -2010,7 +2043,11 @@ class YtDlpAdapter:
         capture_logger: _YtdlpCaptureLogger,
         is_cancelled: Callable[[], bool],
     ) -> DownloadManifest | None:
-        meta0 = request.track_metadata[0] if request.track_metadata and isinstance(request.track_metadata[0], dict) else {}
+        meta0 = (
+            request.track_metadata[0]
+            if request.track_metadata and isinstance(request.track_metadata[0], dict)
+            else {}
+        )
         title = str(meta0.get("title") or "").strip()
         artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
         vid = str(meta0.get("id") or "track")
@@ -2025,7 +2062,9 @@ class YtDlpAdapter:
             with self._ydl_factory(flat_opts) as ydl:
                 single_info = ydl.extract_info(target_url, download=False)
             if isinstance(single_info, dict):
-                title = clean_track_title(str(single_info.get("title") or "")) or str(single_info.get("title") or "")
+                title = clean_track_title(str(single_info.get("title") or "")) or str(
+                    single_info.get("title") or ""
+                )
                 artist = str(single_info.get("artist") or single_info.get("uploader") or "").strip()
                 vid = str(single_info.get("id") or vid)
         if not title:
@@ -2048,7 +2087,11 @@ class YtDlpAdapter:
                 downloaded=(title,),
                 skipped_archive=(),
                 failed=(),
-                tracks=(TrackResult(track_id=str(found_entry.get("id") or vid), title=title, status="downloaded"),),
+                tracks=(
+                    TrackResult(
+                        track_id=str(found_entry.get("id") or vid), title=title, status="downloaded"
+                    ),
+                ),
             )
         raise FatalDownloadError(err_reason or "Video unavailable")
 
@@ -2172,7 +2215,11 @@ class YtDlpAdapter:
             first = entries[0]
             if isinstance(first, dict):
                 thumbnail = first.get("thumbnail")
-                if not thumbnail and isinstance(first.get("thumbnails"), list) and first["thumbnails"]:
+                if (
+                    not thumbnail
+                    and isinstance(first.get("thumbnails"), list)
+                    and first["thumbnails"]
+                ):
                     thumbnail = first["thumbnails"][-1].get("url")
         return str(thumbnail) if thumbnail else None
 
@@ -2198,8 +2245,11 @@ class YtDlpAdapter:
             track_item: dict[str, Any] = {
                 "index": idx,
                 "id": entry_id,
-                "title": clean_track_title(str(entry.get("title") or f"Pista {idx}")) or f"Pista {idx}",
-                "artist": str(entry.get("artist") or entry.get("uploader") or entry.get("channel") or ""),
+                "title": clean_track_title(str(entry.get("title") or f"Pista {idx}"))
+                or f"Pista {idx}",
+                "artist": str(
+                    entry.get("artist") or entry.get("uploader") or entry.get("channel") or ""
+                ),
                 "url": entry_url,
                 "duration": entry.get("duration"),
                 "thumbnail": entry_thumb,
@@ -2209,7 +2259,9 @@ class YtDlpAdapter:
                 track_item["album"] = str(entry["album"])
             if entry.get("release_year") or entry.get("release_date") or entry.get("upload_date"):
                 track_item["release_date"] = str(
-                    entry.get("release_date") or entry.get("upload_date") or entry.get("release_year")
+                    entry.get("release_date")
+                    or entry.get("upload_date")
+                    or entry.get("release_year")
                 )
             tracks.append(track_item)
         return tracks
@@ -2245,7 +2297,10 @@ class YtDlpAdapter:
 
         if is_playlist:
             track_count = int(info.get("playlist_count") or len(entries))
-            title = clean_track_title(str(info.get("title") or "Playlist de YouTube")) or "Playlist de YouTube"
+            title = (
+                clean_track_title(str(info.get("title") or "Playlist de YouTube"))
+                or "Playlist de YouTube"
+            )
             author = str(
                 info.get("uploader")
                 or info.get("channel")
@@ -2254,12 +2309,12 @@ class YtDlpAdapter:
             )
         else:
             track_count = 1
-            title = clean_track_title(str(info.get("title") or "Pista de YouTube")) or "Pista de YouTube"
+            title = (
+                clean_track_title(str(info.get("title") or "Pista de YouTube"))
+                or "Pista de YouTube"
+            )
             author = str(
-                info.get("uploader")
-                or info.get("channel")
-                or info.get("artist")
-                or "YouTube"
+                info.get("uploader") or info.get("channel") or info.get("artist") or "YouTube"
             )
 
         thumbnail = self._extract_preview_thumbnail(info, entries)
@@ -2309,9 +2364,7 @@ class YtDlpAdapter:
         search_url = f"ytsearch5:{query}"
 
         search_opts = {
-            k: v
-            for k, v in base_opts.items()
-            if k not in {"playlist_items", "ignoreerrors"}
+            k: v for k, v in base_opts.items() if k not in {"playlist_items", "ignoreerrors"}
         }
         search_opts["noplaylist"] = True
         search_opts["ignoreerrors"] = True

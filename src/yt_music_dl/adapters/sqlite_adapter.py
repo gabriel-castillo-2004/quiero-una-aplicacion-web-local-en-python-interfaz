@@ -100,17 +100,12 @@ _SCHEMA_DDL: tuple[str, ...] = (
 def _ensure_queue_items_columns(conn: sqlite3.Connection) -> None:
     """Apply additive column migrations on queue_items for older databases."""
     existing_cols = {
-        str(r["name"])
-        for r in conn.execute("PRAGMA table_info(queue_items)").fetchall()
+        str(r["name"]) for r in conn.execute("PRAGMA table_info(queue_items)").fetchall()
     }
     if "failed_stage" not in existing_cols:
-        conn.execute(
-            "ALTER TABLE queue_items ADD COLUMN failed_stage TEXT NOT NULL DEFAULT ''"
-        )
+        conn.execute("ALTER TABLE queue_items ADD COLUMN failed_stage TEXT NOT NULL DEFAULT ''")
     if "ytdlp_command" not in existing_cols:
-        conn.execute(
-            "ALTER TABLE queue_items ADD COLUMN ytdlp_command TEXT NOT NULL DEFAULT ''"
-        )
+        conn.execute("ALTER TABLE queue_items ADD COLUMN ytdlp_command TEXT NOT NULL DEFAULT ''")
 
 
 def _infer_failed_stage(detail_str: str, cat_str: str, raw_stage: str) -> str:
@@ -243,12 +238,8 @@ class SqlitePersistenceAdapter:
             "use_brave_cookies": job.request.use_brave_cookies,
             "cookies_file": job.request.cookies_file,
         }
-        progress_json = (
-            json.dumps(job.progress.to_dict()) if job.progress is not None else None
-        )
-        manifest_json = (
-            json.dumps(job.manifest.to_dict()) if job.manifest is not None else None
-        )
+        progress_json = json.dumps(job.progress.to_dict()) if job.progress is not None else None
+        manifest_json = json.dumps(job.manifest.to_dict()) if job.manifest is not None else None
         promoted_json = json.dumps([str(p) for p in job.promoted_files])
 
         with self._lock, self._connect() as conn:
@@ -283,9 +274,7 @@ class SqlitePersistenceAdapter:
     def load_jobs(self) -> list[JobState]:
         """Load all persisted jobs ordered from oldest to newest."""
         with self._lock, self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM jobs ORDER BY created_at ASC"
-            ).fetchall()
+            rows = conn.execute("SELECT * FROM jobs ORDER BY created_at ASC").fetchall()
         return [self._row_to_job(row) for row in rows]
 
     def get_job(self, job_id: str) -> JobState | None:
@@ -409,9 +398,7 @@ class SqlitePersistenceAdapter:
     def list_playlists(self) -> list[dict[str, Any]]:
         """Return all saved playlists ordered by most recently updated."""
         with self._lock, self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM playlists ORDER BY updated_at DESC"
-            ).fetchall()
+            rows = conn.execute("SELECT * FROM playlists ORDER BY updated_at DESC").fetchall()
         return [self._row_to_playlist(row) for row in rows]
 
     def get_playlist(self, folder_name: str) -> dict[str, Any] | None:
@@ -448,9 +435,7 @@ class SqlitePersistenceAdapter:
         req_data: dict[str, Any] = json.loads(row["request_json"])
         selected_raw = req_data.get("selected_tracks")
         selected_tracks = (
-            tuple(int(i) for i in selected_raw)
-            if isinstance(selected_raw, list)
-            else None
+            tuple(int(i) for i in selected_raw) if isinstance(selected_raw, list) else None
         )
         request = DownloadRequest(
             url=str(req_data["url"]),
@@ -705,14 +690,10 @@ class SqlitePersistenceAdapter:
 
         finished_total = completed_count + quarantine_count
         success_rate = (
-            round((completed_count / finished_total) * 100.0, 1)
-            if finished_total > 0
-            else 100.0
+            round((completed_count / finished_total) * 100.0, 1) if finished_total > 0 else 100.0
         )
         tracks_per_min = (
-            round(60000.0 / avg_track_ms, 2)
-            if completed_count > 0 and avg_track_ms > 0
-            else 0.0
+            round(60000.0 / avg_track_ms, 2) if completed_count > 0 and avg_track_ms > 0 else 0.0
         )
         failure_causes = [
             {

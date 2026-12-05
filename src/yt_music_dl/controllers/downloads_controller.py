@@ -63,9 +63,7 @@ def _handle_create_job(
     payload: dict[str, Any] = request.get_json(silent=True) or {}
     raw_url = payload.get("url", "")
     raw_format = str(payload.get("format", "mp3")).lower()
-    raw_quality = str(
-        payload.get("quality", "192" if raw_format == "mp3" else "best")
-    ).lower()
+    raw_quality = str(payload.get("quality", "192" if raw_format == "mp3" else "best")).lower()
     raw_dest = payload.get("dest_dir") or str(fs.default_music_dir())
 
     if raw_format not in ALLOWED_AUDIO_FORMATS:
@@ -105,7 +103,11 @@ def _handle_create_job(
         use_brave_cookies=bool(payload.get("use_brave_cookies", False)),
         cookies_file=(
             str(payload.get("cookies_file") or "").strip()
-            or (r"C:\Users\Angel laptopJaz\cookies.txt" if bool(payload.get("use_local_cookies", False)) else None)
+            or (
+                r"C:\Users\Angel laptopJaz\cookies.txt"
+                if bool(payload.get("use_local_cookies", False))
+                else None
+            )
         ),
     )
     if is_pl and hasattr(job_manager, "save_playlist_meta"):
@@ -155,13 +157,17 @@ def _handle_retry_job(job_manager: JobManager, job_id: str) -> tuple[Response, i
             return jsonify({"error": str(exc)}), 409
         if retried is None:
             return jsonify({"error": "Job not found"}), 404
-        return jsonify({"job_id": retried.job_id, "status": retried.status, "retried_from": job_id}), 201
+        return jsonify(
+            {"job_id": retried.job_id, "status": retried.status, "retried_from": job_id}
+        ), 201
 
     existing = job_manager.get_job(job_id)
     if existing is None:
         return jsonify({"error": "Job not found"}), 404
     retried = job_manager.submit_job(existing.request)
-    return jsonify({"job_id": retried.job_id, "status": retried.status, "retried_from": job_id}), 201
+    return jsonify(
+        {"job_id": retried.job_id, "status": retried.status, "retried_from": job_id}
+    ), 201
 
 
 def _handle_stream_job_audio(

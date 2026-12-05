@@ -263,4 +263,3 @@ def test_enqueuing_playlist_immediately_creates_library_card(tmp_path: Path) -> 
     finally:
         release_event.set()
         manager.shutdown()
-

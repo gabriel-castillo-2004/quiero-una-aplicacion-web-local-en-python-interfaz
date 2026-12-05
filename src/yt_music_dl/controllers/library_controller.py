@@ -374,9 +374,7 @@ def _handle_sync_all_playlists(
         return jsonify({"error": str(exc)}), 400
 
     saved_list = (
-        job_manager.list_saved_playlists()
-        if hasattr(job_manager, "list_saved_playlists")
-        else []
+        job_manager.list_saved_playlists() if hasattr(job_manager, "list_saved_playlists") else []
     )
     queued_jobs: list[dict[str, Any]] = []
     up_to_date: list[str] = []

@@ -37,9 +37,7 @@ def create_preview_blueprint(
             return jsonify({"error": f"No se pudo obtener la vista previa: {exc}"}), 422
 
         get_ids_fn = getattr(job_manager, "get_downloaded_ids", None)
-        known_ids: set[str] = (
-            get_ids_fn(audio_format=raw_format) if callable(get_ids_fn) else set()
-        )
+        known_ids: set[str] = get_ids_fn(audio_format=raw_format) if callable(get_ids_fn) else set()
         tracks = metadata.get("tracks")
         if isinstance(tracks, list):
             for track in tracks:
