@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import queue
+import tempfile
 import threading
 import time
 import uuid
@@ -1366,7 +1368,20 @@ class JobManager:
             else:
                 track_names = [t.name for t in tracks]
             lines = ["#EXTM3U", *track_names]
-            m3u_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            content = "\n".join(lines) + "\n"
+            fd, tmp_name = tempfile.mkstemp(
+                dir=str(folder),
+                prefix=f".{m3u_name}.",
+                suffix=".tmp",
+            )
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(content)
+                os.replace(tmp_path, m3u_path)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
 
     def _transition_and_publish(
         self,

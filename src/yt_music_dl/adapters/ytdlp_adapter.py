@@ -1935,15 +1935,24 @@ class YtDlpAdapter:
         )
 
         with self._ffmpeg_semaphore:
-            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            try:
+                res = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=300,
+                )
+            except subprocess.TimeoutExpired:
+                return "FFmpeg error (timeout after 300s)"
 
         if res.returncode != 0:
             return f"FFmpeg error (exit {res.returncode})"
         try:
             if final_file.exists():
                 raw_file.unlink(missing_ok=True)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("No se pudo eliminar el archivo temporal %s: %s", raw_file, exc)
         return None
 
     def _run_cookie_free_pool(
