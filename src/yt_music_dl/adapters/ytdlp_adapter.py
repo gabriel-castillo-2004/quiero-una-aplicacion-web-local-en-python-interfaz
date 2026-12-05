@@ -572,36 +572,18 @@ class YtDlpAdapter:
                 )
             )
 
-    def _escalate_direct_url_via_search(
+    def _run_yt_search_fallback(
         self,
         *,
-        request: DownloadRequest,
-        staging_dir: Path | None,
-        opts: dict[str, Any],
+        yt_query: str,
+        title: str,
+        track_id: str,
+        track_opts: dict[str, Any],
         capture_logger: _YtdlpCaptureLogger,
         is_cancelled: Callable[[], bool],
         on_progress: Callable[[ProgressSnapshot], None] | None,
     ) -> dict[str, Any] | None:
-        """Step 4 (ytsearch5) and Step 5 (scsearch5) fallback when direct URL fails."""
-        if staging_dir is None:
-            return None
-        meta0 = _first_track_metadata(request)
-        title = str(meta0.get("title") or "").strip()
-        artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
-        track_id = str(meta0.get("id") or "track")
-        if not title:
-            return None
-
-        yt_query, sc_query = self._prepare_search_queries(title, artist)
-        track_opts = self._build_search_track_options(
-            orig_index=1,
-            playlist_folder=None,
-            staging_dir=staging_dir,
-            base_opts=opts,
-        )
-        track_opts.pop("cookiefile", None)
-
-        # Step 4: YT Búsqueda por Título
+        """Step 4 fallback: search YouTube by title without cookies."""
         self._emit_strategy_log(
             on_progress,
             f"[YT Búsqueda por Título] Buscando alternativa libre: ytsearch5:{yt_query}",
@@ -617,16 +599,24 @@ class YtDlpAdapter:
             is_cancelled=is_cancelled,
             allow_cookies_retry=False,
         )
-        if yt_entry is not None:
-            return {
-                "id": str(yt_entry.get("id") or track_id),
-                "title": str(yt_entry.get("title") or title),
-            }
+        if yt_entry is None:
+            return None
+        return {
+            "id": str(yt_entry.get("id") or track_id),
+            "title": str(yt_entry.get("title") or title),
+        }
 
-        if is_cancelled():
-            raise CancelledDownloadError("Download cancelled by user.")
-
-        # Step 5: SoundCloud
+    def _run_soundcloud_fallback(
+        self,
+        *,
+        sc_query: str,
+        title: str,
+        track_id: str,
+        track_opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        on_progress: Callable[[ProgressSnapshot], None] | None,
+    ) -> dict[str, Any] | None:
+        """Step 5 fallback: search SoundCloud by title/artist."""
         self._emit_strategy_log(
             on_progress,
             f"[SoundCloud] Buscando respaldo en SoundCloud: scsearch5:{sc_query}",
@@ -638,12 +628,101 @@ class YtDlpAdapter:
             playlist_id=None,
             capture_logger=capture_logger,
         )
-        if sc_entry is not None:
-            return {
-                "id": str(sc_entry.get("id") or track_id),
-                "title": str(sc_entry.get("title") or title),
-            }
-        return None
+        if sc_entry is None:
+            return None
+        return {
+            "id": str(sc_entry.get("id") or track_id),
+            "title": str(sc_entry.get("title") or title),
+        }
+
+    def _escalate_direct_url_via_search(
+        self,
+        *,
+        request: DownloadRequest,
+        staging_dir: Path | None,
+        opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        is_cancelled: Callable[[], bool],
+        on_progress: Callable[[ProgressSnapshot], None] | None,
+    ) -> dict[str, Any] | None:
+        """Step 4 (ytsearch5) and Step 5 (scsearch5) fallback when direct URL fails."""
+        if staging_dir is None:
+            return None
+        meta0 = _first_track_metadata(request)
+        title = str(meta0.get("title") or "").strip()
+        if not title:
+            return None
+        artist = str(meta0.get("artist") or meta0.get("uploader") or "").strip()
+        track_id = str(meta0.get("id") or "track")
+        yt_query, sc_query = self._prepare_search_queries(title, artist)
+        track_opts = self._build_search_track_options(
+            orig_index=1, playlist_folder=None, staging_dir=staging_dir, base_opts=opts
+        )
+        track_opts.pop("cookiefile", None)
+
+        yt_result = self._run_yt_search_fallback(
+            yt_query=yt_query, title=title, track_id=track_id, track_opts=track_opts,
+            capture_logger=capture_logger, is_cancelled=is_cancelled, on_progress=on_progress,
+        )
+        if yt_result is not None:
+            return yt_result
+        if is_cancelled():
+            raise CancelledDownloadError("Download cancelled by user.")
+        return self._run_soundcloud_fallback(
+            sc_query=sc_query, title=title, track_id=track_id, track_opts=track_opts,
+            capture_logger=capture_logger, on_progress=on_progress,
+        )
+
+    def _try_alt_client_escalation(
+        self,
+        *,
+        state: dict[str, Any],
+        opts: dict[str, Any],
+        capture_logger: _YtdlpCaptureLogger,
+        on_progress: Callable[[ProgressSnapshot], None] | None,
+    ) -> bool:
+        """Step 2 fallback: retry with alternative YouTube player clients."""
+        if state.get("used_alt_client"):
+            return False
+        state["used_alt_client"] = True
+        self._emit_strategy_log(
+            on_progress,
+            "[YT Cliente Alternativo] Reintentando con player_client=android_vr,tv",
+            current_track=state.get("track_label"),
+        )
+        alt_opts = dict(opts)
+        alt_opts.pop("cookiefile", None)
+        alt_opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "tv"]}}
+        state["current_opts"] = alt_opts
+        capture_logger.reset()
+        return True
+
+    def _try_cookies_escalation(
+        self,
+        *,
+        state: dict[str, Any],
+        opts: dict[str, Any],
+        request: DownloadRequest,
+        capture_logger: _YtdlpCaptureLogger,
+        on_progress: Callable[[ProgressSnapshot], None] | None,
+    ) -> bool:
+        """Step 3 fallback: retry direct URL with cookies.txt if available."""
+        if state.get("used_cookies_file"):
+            return False
+        state["used_cookies_file"] = True
+        cookies_path = resolve_cookies_file(getattr(request, "cookies_file", None))
+        if not cookies_path or state["current_opts"].get("cookiefile") == cookies_path:
+            return False
+        self._emit_strategy_log(
+            on_progress,
+            f"[YT + Cookies] Reintentando URL directa con cookies: {cookies_path}",
+            current_track=state.get("track_label"),
+        )
+        cookie_opts = {k: v for k, v in opts.items() if k != "extractor_args"}
+        cookie_opts["cookiefile"] = cookies_path
+        state["current_opts"] = cookie_opts
+        capture_logger.reset()
+        return True
 
     def _escalate_single_track_exception(
         self,
@@ -665,36 +744,19 @@ class YtDlpAdapter:
         if not can_escalate:
             raise FatalDownloadError(msg) from exc
 
-        # Step 2: YT Cliente Alternativo (android_vr,tv)
-        if not state.get("used_alt_client"):
-            state["used_alt_client"] = True
-            self._emit_strategy_log(
-                on_progress,
-                "[YT Cliente Alternativo] Reintentando con player_client=android_vr,tv",
-                current_track=state.get("track_label"),
-            )
-            alt_opts = dict(opts)
-            alt_opts.pop("cookiefile", None)
-            alt_opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "tv"]}}
-            state["current_opts"] = alt_opts
-            capture_logger.reset()
+        if self._try_alt_client_escalation(
+            state=state, opts=opts, capture_logger=capture_logger, on_progress=on_progress
+        ):
             return True
 
-        # Step 3: YT + Cookies (only if cookies.txt exists)
-        if not state.get("used_cookies_file"):
-            state["used_cookies_file"] = True
-            cookies_path = resolve_cookies_file(getattr(request, "cookies_file", None))
-            if cookies_path and state["current_opts"].get("cookiefile") != cookies_path:
-                self._emit_strategy_log(
-                    on_progress,
-                    f"[YT + Cookies] Reintentando URL directa con cookies: {cookies_path}",
-                    current_track=state.get("track_label"),
-                )
-                cookie_opts = {k: v for k, v in opts.items() if k != "extractor_args"}
-                cookie_opts["cookiefile"] = cookies_path
-                state["current_opts"] = cookie_opts
-                capture_logger.reset()
-                return True
+        if self._try_cookies_escalation(
+            state=state,
+            opts=opts,
+            request=request,
+            capture_logger=capture_logger,
+            on_progress=on_progress,
+        ):
+            return True
 
         # Steps 4 & 5: YT Búsqueda por Título -> SoundCloud
         return "escalate_search"
